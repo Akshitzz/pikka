@@ -1,0 +1,26 @@
+{
+  "productName": "Pikka",
+  "version": "0.1.0",
+  "identifier": "dev.pikka.desktop",
+  "build": {
+    "beforeDevCommand": "bun run --cwd ../web dev",
+    "devUrl": "http://127.0.0.1:3000",
+    "beforeBuildCommand": "bun run --cwd ../web build",
+    "frontendDist": "../../web/out"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Pikka",
+        "width": 1150,
+        "height": 760
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:4317; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}
