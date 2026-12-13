@@ -12,6 +12,7 @@
     "windows": [
       {
         "title": "Pikka",
+        "url": "workspace/",
         "width": 1150,
         "height": 760
       }

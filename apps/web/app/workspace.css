@@ -1,0 +1,78 @@
+.workspace * {
+  box-sizing: border-box;
+}
+.workspace {
+  margin: 0;
+  background: #111315;
+  color: #f3f4ef;
+  font:
+    16px system-ui,
+    sans-serif;
+}
+.workspace {
+  width: min(92%, 800px);
+  margin: auto;
+}
+.workspace header,
+.workspace .row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.workspace header {
+  font-size: 21px;
+  font-weight: 650;
+  padding: 26px 0;
+  border-bottom: 1px solid #303234;
+}
+.workspace b {
+  background: #bcf773;
+  color: #111315;
+  border-radius: 8px;
+  width: 33px;
+  text-align: center;
+  line-height: 33px;
+}
+.workspace section {
+  margin: 14vh auto;
+}
+.workspace small {
+  color: #bcf773;
+  font: 12px monospace;
+  letter-spacing: 0.12em;
+}
+.workspace h1 {
+  font-size: clamp(36px, 7vw, 64px);
+  letter-spacing: -0.06em;
+  margin: 8px 0 34px;
+}
+.workspace .panel {
+  padding: 24px;
+  border: 1px solid #35383a;
+  border-radius: 16px;
+  background: #1b1d20;
+}
+.workspace .row {
+  justify-content: space-between;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.workspace span {
+  font-size: 14px;
+  color: #efbf80;
+}
+.workspace span::before {
+  content: "●";
+  margin-right: 7px;
+}
+.workspace [data-state="Connected"] {
+  color: #bcf773;
+}
+.workspace code {
+  color: #b2b7bc;
+  overflow-wrap: anywhere;
+}
+.workspace p {
+  margin-bottom: 0;
+  line-height: 1.6;
+}
