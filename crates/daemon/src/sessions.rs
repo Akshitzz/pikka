@@ -94,13 +94,25 @@ pub async fn manage(
     let repo = Path::new(".");
     match request["action"].as_str() {
         Some("list") => {}
-        Some("changes") => {
+        Some("changes" | "review" | "patch" | "merge") => {
             let trees = worktrees::list(repo).await.map_err(failed)?;
             let tree = trees
                 .iter()
                 .find(|t| t["name"] == request["name"])
                 .ok_or((StatusCode::NOT_FOUND, "Worktree unavailable."))?;
-            return Ok(Json(worktrees::changes(tree).await.map_err(failed)?));
+            if request["action"] == "changes" {
+                return Ok(Json(worktrees::changes(tree).await.map_err(failed)?));
+            }
+            return crate::review::handle(repo, tree, &request).await.map(Json).map_err(|error| {
+                eprintln!("Git review: {error}");
+                let message = match error.kind() {
+                    io::ErrorKind::InvalidInput => "Select a version for each conflicting file.",
+                    io::ErrorKind::WouldBlock => "The checkout changed or is no longer ready. Refresh and review again.",
+                    io::ErrorKind::NotFound => "This file is no longer in the review. Refresh to continue.",
+                    _ => "Git could not complete this operation. Check the daemon console and refresh.",
+                };
+                (StatusCode::CONFLICT, message)
+            });
         }
         Some("create") => {
             let kind = request["kind"].as_str().unwrap_or_default();

@@ -25,11 +25,22 @@ Both modes use port 3000. Paste the workspace key from the daemon console and se
 - Start a shell or either CLI with the toolbar. **Run both** creates a new Claude Code and Codex pair in a split view. Both CLIs must be installed and available to herdr-core. Complete their own setup prompts as needed.
 - Start the daemon in a Git repository with at least one commit. Each new Claude Code or Codex session gets a branch named `codex/<session-name>` and a checkout at `~/.codex/worktrees/<session-name>/<repo>`. Each checkout starts at local HEAD. Commit any changes you want both agents to see first. Install dependencies in each checkout as needed.
 - Shell tabs and pre-upgrade sessions keep their original working directories. **Shared** marks sessions without a managed worktree. Worktrees separate file edits but share Git history and machine permissions. They are not security sandboxes.
-- Open **Worktrees** to select a live or stopped checkout, copy its path and review file statistics since launch, including committed edits and a separate list of untracked files. Stopping an agent preserves its checkout and branch. Merge and remove worktrees manually with Git after reviewing and committing your changes.
+- Open **Worktrees** to select a live or stopped checkout, copy its path and review changes. Stopping an agent preserves its checkout and branch.
 - Choose a tab to replace the focused pane. **Split** shows another running session, or creates a shell when only one session exists. Rotate the split, drag the divider, or use arrow keys on the divider. Double-click the divider to reset.
 - Rename with the pencil or double-click a tab. Your browser stores tab names and layout locally. The workspace key stays in memory.
 - **Unsplit**, **Lock**, and closing the page leave sessions running. Unlock again to restore the layout. Refresh the list to discover external changes. Use the trash icon and confirm to end an individual process.
 - After upgrading from the single-terminal daemon, restart it with `bun run daemon` and use the newly printed key. The existing `pikka-local` session remains available. Running processes do not survive a reboot.
+
+### Reviewing and merging
+
+Use Git with `merge-tree --write-tree` support (tested on Git 2.45.2). Restart the daemon after upgrading and unlock with the new key.
+
+1. Open **Worktrees** and choose an agent. Select a file for a unified diff. While the agent checkout has edits, the diff shows tracked changes from the common ancestor. Untracked files are listed by name. Commit the intended changes in the agent checkout, then refresh.
+2. For a clean agent checkout, the review shows what the proposed merge would change on the branch currently checked out where the daemon runs. Check the destination and commit IDs. Commit or stash outstanding changes in that checkout first.
+3. For text conflicts, compare the destination and agent versions and select one **whole file** per conflict. To combine individual edits or resolve structural conflicts, merge the destination branch into the agent checkout with Git, resolve and commit there, then refresh.
+4. Choose **Merge branch** and **Confirm merge**. Pikka rechecks both revisions, prepares a two-parent commit using Git's temporary index and `commit-tree`, then fast-forwards the local destination. This skips regular commit hooks. Use Git directly if your workflow requires them. Pikka keeps the agent worktree and never pushes the result.
+
+Large diffs show a limited preview (256 KiB or 3,000 lines). Check truncated patches and binary files locally before merging.
 
 ## Structure
 

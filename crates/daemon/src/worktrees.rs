@@ -6,7 +6,7 @@ use std::{
 };
 use tokio::{process::Command, time::timeout};
 
-async fn git(dir: &Path, args: &[&str]) -> io::Result<String> {
+pub(crate) async fn git(dir: &Path, args: &[&str]) -> io::Result<String> {
     let output = timeout(
         Duration::from_secs(90),
         Command::new("git")
@@ -92,13 +92,19 @@ pub async fn list(repo: &Path) -> io::Result<Vec<Value>> {
     Ok(trees)
 }
 
-pub async fn changes(tree: &Value) -> io::Result<Value> {
+pub(crate) async fn launch_base(tree: &Value) -> io::Result<String> {
     let dir = Path::new(tree["path"].as_str().unwrap());
     let key = format!("branch.codex/{}.pikkaBase", tree["name"].as_str().unwrap());
     let base = git(dir, &["config", "--local", "--get", &key]).await?;
     if !matches!(base.len(), 40 | 64) || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::other("Invalid worktree base"));
     }
+    Ok(base)
+}
+
+pub async fn changes(tree: &Value) -> io::Result<Value> {
+    let dir = Path::new(tree["path"].as_str().unwrap());
+    let base = launch_base(tree).await?;
     let stat = git(
         dir,
         &[

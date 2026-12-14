@@ -7,12 +7,34 @@ export type Session = {
   branch?: string | null;
 };
 export type Worktree = { name: string; path: string; branch: string };
-export type Changes = {
-  base: string;
-  stat: string;
-  untracked: string[];
-  total: number;
+export type Revision = {
+  source: string;
+  target: string;
+  agent: string;
+  destination: string;
+  result: string;
+  dirty: boolean;
 };
+export type Change = {
+  path: string;
+  added: number | null;
+  removed: number | null;
+  conflict?: boolean;
+  untracked?: boolean;
+};
+export type Review = {
+  snapshot: Revision;
+  files: Change[];
+  base: string;
+  blocked: string;
+  supported: boolean;
+};
+export type Patch = { text: string; truncated: boolean };
+export type Choices = Record<string, "target" | "agent">;
+type ReviewAction =
+  | { action: "review"; name: string }
+  | { action: "patch"; name: string; snapshot: Revision; path: string }
+  | { action: "merge"; name: string; snapshot: Revision; choices: Choices };
 export type Snapshot = {
   sessions: Session[];
   created: string | null;
@@ -26,13 +48,26 @@ type Action =
 export function manage(key: string, action: Action): Promise<Snapshot> {
   return request(key, action);
 }
-export function changes(key: string, name: string): Promise<Changes> {
-  return request(key, { action: "changes", name });
+export function review(key: string, name: string): Promise<Review> {
+  return request(key, { action: "review", name });
 }
-async function request(
+export function patch(
   key: string,
-  action: Action | { action: "changes"; name: string },
-) {
+  name: string,
+  snapshot: Revision,
+  path: string,
+): Promise<Patch> {
+  return request(key, { action: "patch", name, snapshot, path });
+}
+export function merge(
+  key: string,
+  name: string,
+  snapshot: Revision,
+  choices: Choices,
+): Promise<{ commit: string; destination: string }> {
+  return request(key, { action: "merge", name, snapshot, choices });
+}
+async function request(key: string, action: Action | ReviewAction) {
   const res = await fetch("http://" + host + "/v1/sessions", {
     method: "POST",
     headers: {
@@ -47,7 +82,11 @@ async function request(
   if (!res.ok) {
     if (res.status === 401) throw new Error("Invalid workspace key.");
     if (res.status === 409) throw new Error(await res.text());
-    if (action.action === "changes")
+    if (res.status === 400 && action.action === "review")
+      throw new Error(
+        "Restart bun run daemon and unlock with the new key to enable code review.",
+      );
+    if (["review", "patch", "merge"].includes(action.action))
       throw new Error(
         "Could not read this checkout. Refresh the workspace and check the daemon console.",
       );

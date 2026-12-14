@@ -1,6 +1,7 @@
 use axum::{Json, Router, http::Method, routing::get};
 use tower_http::cors::CorsLayer;
 
+mod review;
 mod sessions;
 mod terminal;
 mod worktrees;

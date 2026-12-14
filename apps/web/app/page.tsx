@@ -23,7 +23,7 @@ const questions = [
   ],
   [
     "How will parallel tasks stay separate?",
-    "Each new Claude Code or Codex session starts on its own branch in a separate Git worktree. Review changed files in the workspace, then merge with Git.",
+    "Each new Claude Code or Codex session starts on its own branch in a separate Git worktree. Review diffs, choose which version of a conflicting file to keep and merge committed changes in the workspace.",
   ],
   [
     "Is Pikka open source?",
