@@ -26,6 +26,7 @@ export type Change = {
   added: number | null;
   removed: number | null;
   conflict?: boolean;
+  relocated?: boolean;
   untracked?: boolean;
 };
 export type Review = {
@@ -38,7 +39,7 @@ export type Review = {
 export type Patch = { text: string; truncated: boolean; editable?: string };
 export type Choices = Record<
   string,
-  "target" | "agent" | "delete" | { text: string }
+  "target" | "agent" | "delete" | "preserve" | { text: string }
 >;
 type ReviewAction =
   | {
@@ -91,6 +92,7 @@ export type TaskAction =
       ));
 export type Action =
   | TaskAction
+  | { action: "pipeline"; op: string; [key: string]: unknown }
   | { action: "addRepository"; path: string }
   | { action: "list" }
   | { action: "watchPrompts"; id: string; name: string; enabled: boolean }
@@ -104,6 +106,14 @@ export function manage(
   repository?: string,
 ): Promise<Snapshot> {
   return request(key, action, repository);
+}
+export function pipeline(
+  key: string,
+  repository: string | undefined,
+  op: string,
+  data: Record<string, unknown> = {},
+) {
+  return request(key, { ...data, action: "pipeline", op }, repository);
 }
 export function review(
   key: string,

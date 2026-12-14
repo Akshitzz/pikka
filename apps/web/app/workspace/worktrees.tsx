@@ -406,9 +406,14 @@ function ReviewPanel({
                   }
                 >
                   <span className="mr-auto">
-                    Choose a version, delete the file or edit the merged text.
+                    {file.relocated
+                      ? "Git moved this file to avoid a directory collision. The directory will remain."
+                      : "Choose a version, delete the file or edit the merged text."}
                   </span>
-                  {(["target", "agent", "delete"] as const).map((side) => (
+                  {(file.relocated
+                    ? (["preserve", "delete"] as const)
+                    : (["target", "agent", "delete"] as const)
+                  ).map((side) => (
                     <button
                       key={side}
                       disabled={locked}
@@ -426,7 +431,9 @@ function ReviewPanel({
                         ? "Keep destination"
                         : side === "agent"
                           ? "Use agent"
-                          : "Delete file"}
+                          : side === "preserve"
+                            ? "Keep relocated file"
+                            : "Delete file"}
                     </button>
                   ))}
                 </div>

@@ -8,17 +8,39 @@ Install Bun, Node.js 22, stable Rust, [herdr-core](https://herdr.dev/core/) (tes
 
 ```sh
 bun install --frozen-lockfile
-bun run daemon
 ```
 
-In a second terminal, run **one** client.
+Choose one development client.
 
 | Command | Result |
 | --- | --- |
-| `bun run dev` | Open http://127.0.0.1:3000/workspace/ in a browser |
+| `bun run dev` | First start `bun run daemon` in another terminal, then open http://127.0.0.1:3000/workspace/ |
 | `bun run desktop` | Tauri starts the same Next.js dev server and opens a native window |
 
-Both modes use port 3000. Paste the workspace key from the daemon console and select **Unlock workspace**. Anyone with that key and local access can control your shell. Only enter it in your own Pikka client. Restart the daemon to rotate the key.
+Both development modes use port 3000. Desktop embeds its own Rust daemon when port 4317 is free. Select **Unlock on this computer** and accept the native prompt. This confirms access for the current OS session without verifying identity. Lock your computer when away. Close the window to keep Pikka in the tray. Use **Open Pikka** to return or **Quit Pikka** to stop the embedded service. The monitor can send native notifications while the application is running.
+
+In a browser or when using an existing standalone daemon, paste the workspace key from the daemon console and select **Unlock workspace**. Anyone with that key and local access can control your shell. Only enter it in your own Pikka client. Restart the daemon to rotate the key.
+
+### Remote workspace
+
+Sharing is off by default. Each host has its own stable machine ID, access grants and audit log in `devices.sqlite3` under Pikka's local app data. Set a different `PIKKA_DATA_DIR` for each independent instance. The host uses herdr-core for local session events, current screen reads and guarded sends. Remote users do not need herdr-core machine credentials or SSH access.
+
+1. On each trusted Windows host, build the web client once. Run the following in PowerShell from the repository root. Quit any previous Pikka daemon from the tray first. You can substitute `bun run desktop` for the last command to use the embedded service.
+
+   ```powershell
+   bun run build
+   $env:PIKKA_SHARE_PORT = '4318'
+   $env:PIKKA_WEB_OUT = (Resolve-Path apps/web/out).Path
+   bun run daemon
+   ```
+
+2. Use the local desktop or start `bun run dev` in another terminal and unlock the workspace at [127.0.0.1](http://127.0.0.1:3000/workspace/). The sharing listener binds only to loopback. For a same-machine test, visit [the remote client](http://127.0.0.1:4318/). For multiple machines, sign the trusted devices into your tailnet, check existing Serve configuration and follow [Tailscale Serve](https://tailscale.com/kb/1312/serve) to proxy the sharing port with HTTPS, for example `tailscale serve 4318`. Restrict access to trusted devices. Never publish the workspace API on 4317 or use public Funnel.
+3. In **Machines → Share**, label a device and select its permission. Activity lists live agent names, task titles, progress and state. Screen and interactive grants bind to one specific running agent. Interactive access can initiate commands through that agent. Grant it only to someone you trust with that computer.
+4. Create an eight-hour code and share it privately. Anyone holding this bearer code can use its permissions until expiry or revocation. It is not hardware-bound. Only its hash is stored on the host. Do not put the code in a URL. The workspace key stays local.
+5. On the other device open the private Serve HTTPS URL, or use **Machines → Connect**. The local picker suggests online peers from `tailscale status --json` when available. Confirm the host before entering the code. The machine ID and activity arrive after authentication. Add another host to monitor both. Verify each machine ID against its Share panel.
+6. **Watch terminal** reads the current screen, which can contain sensitive text. Interactive mode submits a single line to an idle agent after review and confirmation. It does not force input through permission prompts. Check the terminal before retrying a failed or timed-out send. Closing the remote page drops its in-memory codes. **Disconnect** ends one connection. **Revoke** invalidates a code and closes active streams on their next access check. **Audit** lists recent connections, screen access and send outcomes without message or screen text.
+
+To stop sharing, stop the private proxy and restart the host without `PIKKA_SHARE_PORT`. Revoke any outstanding codes first if they should stay invalid after a restart.
 
 ### Working with sessions
 
@@ -33,15 +55,28 @@ Both modes use port 3000. Paste the workspace key from the daemon console and se
 
 ### Planning and running tasks
 
-By default, the daemon uses its startup directory. To make more repositories available, set `PIKKA_REPOSITORIES` to a list of absolute checkout paths before launching the daemon. Use your platform's PATH separator. For example, in PowerShell run `$env:PIKKA_REPOSITORIES = 'C:\src\api;C:\src\web'` before `bun run daemon`. Select the repository in the workspace toolbar. The selection applies to new terminals, tasks and worktree reviews. The session list and monitor still cover all running Pikka sessions on the machine.
+Use **Add repository** next to the repository selector. Paste an absolute path or browse for a folder in desktop. Choose trusted Git checkouts only. Pikka remembers repository paths under your local app data. The startup folder and any paths from `PIKKA_REPOSITORIES` are also available. The selection applies to new terminals, tasks and worktree reviews. The session list and monitor still cover all running Pikka sessions on the machine.
 
-Open **Tasks** and use **New task** to choose Claude Code or Codex, select a local base branch and describe the work. The daemon stores task metadata in `pikka-tasks.sqlite3` in the common Git directory. All worktrees of the repository share the board. The database contains plaintext task briefs and stays outside the checkout.
+Open **Tasks** and use **New task** to choose Claude Code or Codex, select a local base branch and describe the work. The daemon stores task metadata in `pikka-tasks.sqlite3` in the common Git directory. All worktrees of the repository share the board. Pikka encrypts task records and migrates legacy plaintext rows on first access. Windows uses [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) for the current user. Unix uses XChaCha20-Poly1305 with a private tasks.key in local app data. Keep your account and key available when moving or restoring the database. Older backups may still contain plaintext.
 
 - **Create task** saves a backlog item. **Run task** shows a confirmation before creating an isolated checkout at the selected branch’s latest local commit and passing the title and brief to the agent CLI. Keep secrets out of task text because command arguments may be visible to other local tools.
 - Click a task title to edit it. An edit does not interrupt or message a running agent. After launch, the provider and base stay fixed. **Run again** starts a new process with the saved prompt in the existing checkout, preserving work there.
 - With two or more unfinished task checkouts, **Check overlap** compares changed paths since each task launched, including untracked paths. Shared paths warrant inspection even when Git can merge them cleanly.
 - Move cards between Backlog, In progress, In review and Done independently of the agent's reported state. **Terminal** focuses the live agent. **Review** opens the matching Git diff. **Request changes** moves the task to In progress. Send feedback in the terminal. Archiving only hides the card from the main board.
 - After merging and stopping the agent, mark the task Done and use **Remove checkout** to clean up its directory. Cleanup requires a clean checkout with no ignored or untracked files and a branch tip already included in the daemon checkout’s HEAD. Git keeps the branch. The task remains on the board.
+
+### Orchestrating a run
+
+Open **Runs → New run** in a Git repository. Choose a base branch and a lead agent. **Create run** pins the current local commit. No agent starts until you confirm a launch. Each launch can use your configured CLI account and incur model charges.
+
+1. **Launch planner** asks the lead agent to write `pikka-plan.json` in its own checkout. Use **Import planner output** to load the proposed steps, or enter steps manually. Edit the instructions and dependencies before choosing **Approve plan**. The plan accepts up to twelve steps. Dependencies are zero-based indexes of earlier steps in the JSON file.
+2. **Run ready** starts up to three eligible workers in independent worktrees. Each worker gets the objective, its assignment, and accepted prerequisite snapshots and notes. Open **Terminal** to respond to prompts. Workers use your CLI's normal authorization settings. Worktrees share the machine and Git repository.
+3. Inspect **Diff** and the agent's test output. **Accept handoff** records the current snapshot, including non-ignored new files, and checks the patch with `git diff --check`. Inspect for secrets first. Record what passed, failed or remains uncertain. The Git check does not run the project's test suite. The next batch needs your confirmation.
+4. **Request changes** invalidates dependent results and the integration review. It leaves previous checkouts and processes intact. Stop the worker, then **Retry** to pass your feedback into its existing checkout. If Git cannot combine two handoffs, revise one worker to remove the overlap.
+5. **Launch reviewer** combines all accepted work on a separate branch. The lead uses Codex read-only mode or Claude plan mode. Read the findings before choosing **Accept review** and recording your decision. This is a human attestation. Pikka does not infer approval from the terminal.
+6. Use **Final review**, **Approve review**, **Merge branch**, then **Confirm merge** with the original destination checked out. **Verify merge** checks ancestry before marking the run integrated. Pikka blocks direct merges of run workers in its review UI.
+
+Run records are encrypted in `pikka-runs.sqlite3` under the common Git directory. Git stores the base and accepted files separately under `refs/pikka/runs/`. These files, the worktrees and any CLI history are outside database encryption. Removing a run's checkout manually can prevent retries.
 
 ### Monitoring agents
 
@@ -59,10 +94,10 @@ Open **Monitor** in an unlocked workspace. **Live updates** uses an authenticate
 
 Use Git with `merge-tree --write-tree` support (tested on Git 2.45.2). Restart the daemon after upgrading and unlock with the new key.
 
-1. Open **Worktrees** and choose an agent. Select a file for a unified diff. While the agent checkout has edits, the diff shows the combined committed, staged and unstaged changes from the launch commit. New regular files also have a preview. Commit the intended changes in the agent checkout, then refresh.
+1. Open **Worktrees** and choose an agent. Select a file for a unified diff. While the agent checkout has edits, the diff shows the combined committed, staged and unstaged changes from the launch commit. New regular files also have a preview. To merge without committing first, select **Preview working files**. This creates Git objects for all non-ignored working changes, including new files. Check for secrets before previewing. The merge uses the working copy version of partially staged files. It leaves the original agent checkout and index unchanged, so cleanup still requires a clean checkout. For submodules, commit changes separately.
 2. For a clean agent checkout, the review shows what the proposed merge would change on the selected repository's currently checked-out branch. This may differ from the task’s starting branch. Use **Show changes since launch** to inspect the task independently and **Show merge preview** to return. Check the destination and commit IDs. Commit or stash outstanding changes in the destination first.
-3. For text conflicts, compare the destination and agent versions and select one **whole file** per conflict. To combine individual edits or resolve structural conflicts, merge the destination branch into the agent checkout with Git, resolve and commit there, then refresh.
-4. Choose **Approve review** to accept the displayed preview and any conflict choices. Refreshing or leaving the review clears this selection. **Merge branch** and **Confirm merge** are separate steps. Pikka rechecks both revisions, prepares a two-parent commit using Git's temporary index and `commit-tree`, then fast-forwards the local destination. This skips regular commit hooks. Use Git directly if your workflow requires them. Pikka keeps the agent worktree and never pushes the result.
+3. For conflicts, select a side, delete the path, or use **Edit merged file** for regular UTF-8 files up to 256 KiB. Remove conflict markers before approval. Edits affect the merge only. Use Git for unsupported structural conflicts.
+4. Choose **Approve review** to accept the displayed preview and any conflict choices. Refreshing or leaving the review clears this selection. **Merge branch** and **Confirm merge** are separate steps. Pikka rechecks the revisions and any working snapshot, prepares a two-parent commit using Git's temporary index and `commit-tree`, then fast-forwards the local destination. This skips regular commit hooks. Use Git directly if your workflow requires them. Pikka keeps the agent worktree and never pushes the result.
 
 Large diffs show a limited preview (256 KiB or 3,000 lines). Check truncated patches and binary files locally before merging.
 

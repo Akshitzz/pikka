@@ -69,6 +69,7 @@ async fn preview(root: &Path, target: &str, source: &str) -> io::Result<Preview>
                 | "CONFLICT (rename/delete)"
                 | "CONFLICT (rename/rename)"
                 | "CONFLICT (binary)"
+                | "CONFLICT (file/directory)"
         ) {
             supported = false;
         }
@@ -80,7 +81,7 @@ async fn preview(root: &Path, target: &str, source: &str) -> io::Result<Preview>
     })
 }
 
-async fn status(dir: &Path) -> io::Result<String> {
+pub(crate) async fn status(dir: &Path) -> io::Result<String> {
     git(
         dir,
         &[
@@ -233,7 +234,7 @@ impl Index {
 
 // An explicitly requested preview uses a temporary index and an unreferenced
 // commit. Pin the timestamp so rechecking the same files yields the same id.
-async fn checkpoint(dir: &Path, head: &str) -> io::Result<String> {
+pub(crate) async fn checkpoint(dir: &Path, head: &str) -> io::Result<String> {
     if in_progress(dir).await? || !git(dir, &["ls-files", "-u"]).await?.is_empty() {
         return Err(stale());
     }
@@ -361,6 +362,23 @@ async fn write_resolution(
     Ok(())
 }
 
+// Git relocates a file to a synthetic name when its path also becomes a
+// directory. Neither parent has a blob at the new name.
+async fn relocated(root: &Path, path: &str, target: &str, source: &str) -> io::Result<bool> {
+    for rev in [target, source] {
+        if !git(
+            root,
+            &["--literal-pathspecs", "ls-tree", "-z", rev, "--", path],
+        )
+        .await?
+        .is_empty()
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 async fn resolve(
     root: &Path,
     plan: &Preview,
@@ -383,6 +401,15 @@ async fn resolve(
                 .run(root, &["update-index", "--force-remove", "--", path])
                 .await?;
             continue;
+        }
+        if relocated(root, path, target, source).await? {
+            if choices[path] == "preserve" {
+                continue;
+            }
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Choose the relocated file or delete it",
+            ));
         }
         let version = match choices[path].as_str() {
             Some("target") => target,
@@ -454,7 +481,17 @@ pub async fn handle(repo: &Path, tree: &Value, req: &Value) -> io::Result<Value>
     if req["action"] != "review" && req["snapshot"] != snapshot {
         return Err(stale());
     }
-    let blocked = if agent != format!("codex/{}", tree["name"].as_str().unwrap()) {
+    let policy = crate::pipeline::restriction(
+        repo,
+        tree["name"].as_str().unwrap(),
+        &source,
+        dirty,
+        &destination,
+    )
+    .await?;
+    let blocked = if let Some(reason) = policy {
+        reason
+    } else if agent != format!("codex/{}", tree["name"].as_str().unwrap()) {
         "Switch the agent back to its original Pikka branch."
     } else if destination.is_empty() {
         "Check out a destination branch before merging."
@@ -536,6 +573,13 @@ pub async fn handle(repo: &Path, tree: &Value, req: &Value) -> io::Result<Value>
     args.extend(to);
     args.push("--");
     let mut files = counts(&git(dir, &args).await?, &plan.conflicts)?;
+    for f in &mut files {
+        if f["conflict"] == true
+            && relocated(root, f["path"].as_str().unwrap(), &target, &tip).await?
+        {
+            f["relocated"] = json!(true);
+        }
+    }
     let untracked: std::collections::BTreeSet<_> = working
         .split_terminator('\0')
         .filter(|_| since_launch)
@@ -555,7 +599,7 @@ pub async fn handle(repo: &Path, tree: &Value, req: &Value) -> io::Result<Value>
         let mut result = patch(
             dir,
             from,
-            if f["conflict"] == true {
+            if f["conflict"] == true && f["relocated"] != true {
                 Some(&tip)
             } else {
                 to

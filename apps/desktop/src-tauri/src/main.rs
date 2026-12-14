@@ -90,7 +90,7 @@ fn main() {
             let open = MenuItem::with_id(app, "open", "Open Pikka", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Pikka", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit])?;
-            TrayIconBuilder::new()
+            TrayIconBuilder::with_id("pikka")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("Pikka · Agent workspace")
                 .menu(&menu)
@@ -113,6 +113,37 @@ fn main() {
                     }
                 })
                 .build(app)?;
+            #[cfg(debug_assertions)]
+            if std::env::args().any(|arg| arg == "--check-desktop") {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    use std::{thread::sleep, time::Duration};
+                    let check = || -> Result<(), String> {
+                        let window = handle.get_webview_window("main").ok_or("Missing window")?;
+                        let _tray = handle.tray_by_id("pikka").ok_or("Missing tray")?;
+                        sleep(Duration::from_secs(2));
+                        window.close().map_err(|e| e.to_string())?;
+                        sleep(Duration::from_millis(800));
+                        if window.is_visible().unwrap_or(true) {
+                            return Err("Close did not hide window".into());
+                        }
+                        show(&handle);
+                        sleep(Duration::from_millis(800));
+                        if !window.is_visible().unwrap_or(false) {
+                            return Err("Could not restore window".into());
+                        }
+                        println!("Tray registered, close and restore passed");
+                        native_alert(handle.clone(), true)?;
+                        println!("Native notification submitted");
+                        Ok(())
+                    };
+                    let result = check();
+                    if let Err(ref message) = result {
+                        eprintln!("Desktop check failed: {message}")
+                    }
+                    handle.exit(i32::from(result.is_err()));
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {

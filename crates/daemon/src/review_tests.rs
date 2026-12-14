@@ -57,6 +57,30 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn keeps_both_sides_of_file_directory_collisions() -> io::Result<()> {
+    let f = Fixture::new().await?;
+    fs::write(f.dir.join("widget"), "agent file")?;
+    commit(&f.dir).await?;
+    fs::create_dir(f.root.join("widget"))?;
+    fs::write(f.root.join("widget/index"), "destination file")?;
+    commit(&f.root).await?;
+    let view = f.review().await?;
+    assert_eq!(view["supported"], true, "{view}");
+    let file = &view["files"][0];
+    assert_eq!(file["relocated"], true, "{view}");
+    let path = file["path"].as_str().unwrap();
+    let mut req = json!({"action":"merge","snapshot":view["snapshot"],"choices":{}});
+    req["choices"][path] = json!("preserve");
+    f.call(req).await?;
+    assert_eq!(fs::read_to_string(f.root.join(path))?, "agent file");
+    assert_eq!(
+        fs::read_to_string(f.root.join("widget/index"))?,
+        "destination file"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn resolves_modify_delete_conflicts_without_starting_a_merge() -> io::Result<()> {
     let f = Fixture::new().await?;
     fs::remove_file(f.dir.join("other.txt"))?;

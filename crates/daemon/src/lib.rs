@@ -4,6 +4,8 @@ use tower_http::cors::CorsLayer;
 mod background;
 mod legacy;
 mod monitor;
+mod pipeline;
+mod remote;
 mod repositories;
 mod review;
 mod sessions;
@@ -51,7 +53,7 @@ async fn events(
     ws.max_message_size(128)
         .on_upgrade(move |socket| async move { background.serve(socket, key).await })
 }
-fn router(key: String) -> Router {
+fn router(key: String, network: remote::Network) -> Router {
     let cors = CorsLayer::new()
         .allow_methods([Method::GET, Method::POST])
         .allow_headers([
@@ -62,6 +64,8 @@ fn router(key: String) -> Router {
     Router::new()
         .route("/v1/status", get(async || Json(pikka_protocol::status())))
         .route("/v1/sessions", axum::routing::post(sessions::manage))
+        .route("/v1/devices", axum::routing::post(remote::admin))
+        .layer(axum::Extension(network))
         .route("/v1/events", get(events))
         .route("/v1/terminal/{name}", get(upgrade))
         .layer(axum::Extension(background::Background::start()))
@@ -74,8 +78,11 @@ async fn web_client_can_read_status() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let server =
-        tokio::spawn(async move { axum::serve(listener, router("test".into())).await.unwrap() });
+    let server = tokio::spawn(async move {
+        axum::serve(listener, router("test".into(), Default::default()))
+            .await
+            .unwrap()
+    });
     let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
     client.write_all(b"GET /v1/status HTTP/1.1\r\nHost: localhost\r\nOrigin: http://127.0.0.1:3000\r\nConnection: close\r\n\r\n").await.unwrap();
     let mut response = String::new();
@@ -98,7 +105,8 @@ pub fn new_key() -> String {
 pub async fn serve(listener: std::net::TcpListener, key: String) -> std::io::Result<()> {
     listener.set_nonblocking(true)?;
     let listener = tokio::net::TcpListener::from_std(listener)?;
-    axum::serve(listener, router(key)).await
+    let network = remote::start().await?;
+    axum::serve(listener, router(key, network)).await
 }
 fn command(exe: &str) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(exe);

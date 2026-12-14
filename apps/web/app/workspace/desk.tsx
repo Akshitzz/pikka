@@ -32,6 +32,8 @@ import { watchEvents } from "./events";
 import type { LockedWatch } from "./locked-monitor";
 import { Pane } from "./pane";
 import { AddRepository } from "./add-repository";
+import { Machines } from "./machines";
+import { Runs } from "./runs";
 
 const storage = "pikka.layout.v1";
 function restore(sessions: Session[]) {
@@ -315,6 +317,20 @@ export function Desk({
             open={openAgent}
             review={(name) => reviewPanel.current?.open(name)}
             refresh={() => run("list")}
+          />
+        )}
+        {agents && <Machines agents={agents} secret={secret} />}
+        {tasks && (
+          <Runs
+            key={"runs-" + repository}
+            secret={secret}
+            repository={repository}
+            board={tasks}
+            agents={agents ?? []}
+            refresh={() => run("list")}
+            open={openAgent}
+            review={(name) => reviewPanel.current?.open(name)}
+            busy={busy}
           />
         )}
         {agents && (

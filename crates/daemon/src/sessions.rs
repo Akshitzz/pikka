@@ -80,6 +80,15 @@ pub(crate) async fn launch(
     cwd: &str,
     task: Option<(&str, &str)>,
 ) -> Result<(), Failure> {
+    launch_role(kind, name, cwd, task, false).await
+}
+pub(crate) async fn launch_role(
+    kind: &str,
+    name: &str,
+    cwd: &str,
+    task: Option<(&str, &str)>,
+    reviewer: bool,
+) -> Result<(), Failure> {
     let exe = program(kind).ok_or((StatusCode::BAD_REQUEST, "Unknown session type"))?;
     let mut args = vec![
         "run",
@@ -105,6 +114,13 @@ pub(crate) async fn launch(
     if kind == "claude" {
         settings = monitor::claude_settings(name, false);
         args.extend(["--settings", &settings]);
+    }
+    if reviewer {
+        if kind == "codex" {
+            args.extend(["--sandbox", "read-only", "--ask-for-approval", "never"])
+        } else {
+            args.extend(["--permission-mode", "plan"])
+        }
     }
     if let Some((_, prompt)) = task {
         // A single positional argument to the selected CLI. Never type into
@@ -150,6 +166,7 @@ pub async fn manage(
             .ok_or((StatusCode::BAD_REQUEST, "Repository unavailable."))?,
     };
     match request["action"].as_str() {
+        Some("pipeline") => return crate::pipeline::handle(repo, request).await.map(Json),
         Some("list" | "addRepository") => {}
         Some("newTask" | "editTask" | "moveTask" | "runTask" | "removeCheckout") => {
             created = crate::tasks::apply(repo, request).await?;
