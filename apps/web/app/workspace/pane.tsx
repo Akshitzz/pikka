@@ -6,6 +6,7 @@ import { host, type Session } from "./session";
 import "@xterm/xterm/css/xterm.css";
 
 export function Pane({
+  ownerUrl,
   session,
   secret,
   name,
@@ -18,6 +19,7 @@ export function Pane({
   stop,
   onExit,
 }: {
+  ownerUrl?: string;
   session: Session;
   secret: string;
   name: string;
@@ -32,6 +34,7 @@ export function Pane({
 }) {
   const mount = useRef<HTMLDivElement>(null);
   const instance = useRef<Terminal | null>(null);
+  const keyboard = useRef<WebSocket | null>(null);
   const [status, setStatus] = useState("Connecting…");
   const [attempt, retry] = useState(0);
   const [online, setOnline] = useState(false);
@@ -83,11 +86,22 @@ export function Pane({
       term.open(node);
       fit.fit();
       const ws = new WebSocket(
-        "ws://" + host + "/v1/terminal/" + encodeURIComponent(session.name),
+        ownerUrl ??
+          "ws://" + host + "/v1/terminal/" + encodeURIComponent(session.name),
       );
       socket = ws;
       ws.binaryType = "arraybuffer";
-      ws.onopen = () => ws.send(secret);
+      ws.onopen = () => {
+        ws.send(secret);
+        if (ownerUrl)
+          ws.send(
+            JSON.stringify({
+              action: "attach",
+              name: session.name,
+              id: session.id,
+            }),
+          );
+      };
       ws.onclose = () => {
         clearTimeout(timer);
         if (disposed) return;
@@ -107,6 +121,7 @@ export function Pane({
           return;
         }
         ready = true;
+        keyboard.current = ws;
         clearTimeout(timer);
         setOnline(true);
         let last = "";
@@ -147,10 +162,11 @@ export function Pane({
       clearTimeout(timer);
       observer?.disconnect();
       socket?.close();
+      keyboard.current = null;
       instance.current?.dispose();
       instance.current = null;
     };
-  }, [session.name, secret, attempt]);
+  }, [session.name, session.id, secret, attempt, ownerUrl]);
   const tool =
     "flex size-8 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-white/10 hover:text-white";
   return (
@@ -190,14 +206,16 @@ export function Pane({
             {status}
           </span>
         )}
-        <button
-          title="Rename tab"
-          aria-label={"Rename " + name}
-          className={tool}
-          onClick={rename}
-        >
-          <Pencil size={14} />
-        </button>
+        {!ownerUrl && (
+          <button
+            title="Rename tab"
+            aria-label={"Rename " + name}
+            className={tool}
+            onClick={rename}
+          >
+            <Pencil size={14} />
+          </button>
+        )}
         {paired && (
           <button
             title="Show only this pane"
@@ -217,6 +235,32 @@ export function Pane({
           <Trash2 size={15} />
         </button>
       </div>
+      {ownerUrl && online && (
+        <div className="flex shrink-0 gap-1 overflow-x-auto bg-zinc-900 px-2 pb-2">
+          {[
+            ["Esc", "\x1b"],
+            ["Tab", "\t"],
+            ["Ctrl C", "\x03"],
+            ["↑", "\x1b[A"],
+            ["↓", "\x1b[B"],
+            ["←", "\x1b[D"],
+            ["→", "\x1b[C"],
+            ["Enter", "\r"],
+          ].map(([label, key]) => (
+            <button
+              key={label}
+              className="shrink-0 rounded bg-white/10 px-3 py-2 text-xs"
+              onClick={() => {
+                if (keyboard.current?.readyState === WebSocket.OPEN)
+                  keyboard.current.send(new TextEncoder().encode(key));
+                instance.current?.focus();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="relative min-h-0 flex-1">
         <div
           ref={mount}

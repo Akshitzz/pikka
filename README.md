@@ -35,12 +35,55 @@ Sharing is off by default. Each host has its own stable machine ID, access grant
    ```
 
 2. Use the local desktop or start `bun run dev` in another terminal and unlock the workspace at [127.0.0.1](http://127.0.0.1:3000/workspace/). The sharing listener binds only to loopback. For a same-machine test, visit [the remote client](http://127.0.0.1:4318/). For multiple machines, sign the trusted devices into your tailnet, check existing Serve configuration and follow [Tailscale Serve](https://tailscale.com/kb/1312/serve) to proxy the sharing port with HTTPS, for example `tailscale serve 4318`. Restrict access to trusted devices. Never publish the workspace API on 4317 or use public Funnel.
-3. In **Machines → Share**, label a device and select its permission. Activity lists live agent names, task titles, progress and state. Screen and interactive grants bind to one specific running agent. Interactive access can initiate commands through that agent. Grant it only to someone you trust with that computer.
+3. In **Agent mesh → Share**, label a device and select its permission. Activity lists live agent names, task titles, progress and state. Screen and interactive grants bind to one specific running agent. Interactive access can initiate commands through that agent. Grant it only to someone you trust with that computer.
 4. Create an eight-hour code and share it privately. Anyone holding this bearer code can use its permissions until expiry or revocation. It is not hardware-bound. Only its hash is stored on the host. Do not put the code in a URL. The workspace key stays local.
-5. On the other device open the private Serve HTTPS URL, or use **Machines → Connect**. The local picker suggests online peers from `tailscale status --json` when available. Confirm the host before entering the code. The machine ID and activity arrive after authentication. Add another host to monitor both. Verify each machine ID against its Share panel.
+5. On the other device open the private Serve HTTPS URL, or use **Agent mesh → Connect**. The local picker suggests online peers from `tailscale status --json` when available. Confirm the host before entering the code. The machine ID and activity arrive after authentication. Add another host to monitor both. Verify each machine ID against its Share panel.
 6. **Watch terminal** reads the current screen, which can contain sensitive text. Interactive mode submits a single line to an idle agent after review and confirmation. It does not force input through permission prompts. Check the terminal before retrying a failed or timed-out send. Closing the remote page drops its in-memory codes. **Disconnect** ends one connection. **Revoke** invalidates a code and closes active streams on their next access check. **Audit** lists recent connections, screen access and send outcomes without message or screen text.
 
 To stop sharing, stop the private proxy and restart the host without `PIKKA_SHARE_PORT`. Revoke any outstanding codes first if they should stay invalid after a restart.
+
+### Windows, Linux VPS and phone on one private mesh
+
+Use the phone as a browser client. Run one Pikka daemon per computer. Each host needs its own copy of the code and files, Git, herdr-core (`hc`) and signed-in copies of the agent CLIs you use. Install Bun, Node.js and stable Rust on the build machines. Use a regular development account on each host.
+
+**Owner grants give full access as the daemon account**, including its files, credentials and interactive shell. Treat the device code like a password. A person with shell access can make changes that persist after revocation. Only load the remote page from a machine you trust with every code you enter there. Restrict private network access to your own devices.
+
+1. Join both hosts and the phone to the same private Tailscale network. On each host run `bun install --frozen-lockfile` and `bun run build` from this checkout. Stop any previous Pikka daemon on that host before starting its replacement.
+2. Start the Windows host from PowerShell.
+
+   ```powershell
+   $env:PIKKA_SHARE_PORT = '4318'
+   $env:PIKKA_OWNER = '1'
+   $env:PIKKA_WEB_OUT = (Resolve-Path apps/web/out).Path
+   bun run daemon
+   ```
+
+   In the local workspace choose **Agent mesh → Share → Owner**, confirm full access and create a phone code. Alternatively use another PowerShell window in the checkout with `$env:PIKKA_OWNER = '1'` and run `.\target\debug\pikka-daemon.exe devices grant-owner phone`.
+
+3. On the VPS, build and run the headless host from a private terminal. Keep the daemon running, for example in a private tmux session. Protect its output, which includes the local workspace key.
+
+   ```sh
+   cargo build --release -p pikka-daemon
+   export PIKKA_OWNER=1 PIKKA_SHARE_PORT=4318
+   export PIKKA_WEB_OUT="$PWD/apps/web/out"
+   ./target/release/pikka-daemon devices grant-owner phone
+   ./target/release/pikka-daemon
+   ```
+
+4. In a second terminal on each host, check `tailscale serve status` and run `tailscale serve 4318` if that HTTPS endpoint is available. Keep Serve running. Only proxy the sharing listener. Keep 4317 private and never use Funnel. See [Tailscale Serve](https://tailscale.com/kb/1312/serve).
+5. Open one trusted host's private HTTPS URL on the phone. Enter that host's code, then add the other HTTPS URL and its own code. Each code expires after eight hours. The page keeps codes in memory. Reloading or losing the connection can discard unsaved edits.
+6. Enter an absolute local folder such as `D:\projects` or `/home/dev/app`, or browse up from Home. Select **Use this folder for agent tasks** on each destination. Choose Codex or Claude Code, review the paths and confirm. Each host receives the same task independently. To give different tasks, select one host at a time. Optional Git isolation starts from committed HEAD. Use Git to exchange changes between hosts. Open a live session to answer prompts or choose **New shell here**. Disconnecting leaves running sessions in place.
+7. Use `./target/release/pikka-daemon devices list` and `./target/release/pikka-daemon devices revoke <id>` as the same VPS account, with the same data directory. Windows supports these subcommands too. Revoke outstanding codes and restart without `PIKKA_OWNER` to disable owner access.
+
+The browser handles regular files up to 4 MiB, with inline editing for UTF-8 text. Saves check for intervening content changes and replace the file, which can affect metadata and hard links. Use a terminal for larger files, links and special permissions. Host files and credentials stay separate unless you explicitly transfer them.
+
+### Agent board and OpenRouter
+
+Open **Agent mesh → Connect** in the desktop workspace, or open the private sharing URL in a browser. Use the sidebar to filter machines. Live agent cards open the corresponding session when connected with an owner code. The board also shows up to 20 recent ended agents per owner host. Status reflects what the CLI reports to herdr-core. An idle terminal can remain connected after a turn ends.
+
+Use **Machines** in the composer to set destinations, absolute folders and counts. Choose up to 32 agents per machine per batch. Pikka sends up to three launch requests concurrently. Confirm the paths before launching. Give the task a short display name if desired. This name is visible to activity viewers. The prompt goes to each agent as a CLI argument. Avoid putting secrets in either field. Separate worktrees help prevent competing edits.
+
+For OpenRouter, install [OpenCode](https://opencode.ai/docs/cli/commands/) on each target under the same OS account used by Pikka. Check that `opencode mini --help` lists `--model` and `--prompt`. In OpenCode run `/connect`, choose OpenRouter and authenticate locally, then check `/models` for available IDs. See [provider setup](https://opencode.ai/docs/providers/). Select **OpenRouter** in Pikka and enter the OpenRouter ID without OpenCode's provider prefix. For example, `openrouter/auto` becomes `openrouter/openrouter/auto` in OpenCode. Pikka launches OpenCode Mini with the selected model. Open the terminal to check provider authentication, usage errors and approval prompts. Provider costs apply independently to each agent.
 
 ### Working with sessions
 

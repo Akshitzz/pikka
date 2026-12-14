@@ -1,5 +1,8 @@
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("devices") {
+        return pikka_daemon::device_cli(&std::env::args().skip(2).collect::<Vec<_>>());
+    }
     let port = std::env::var("PIKKA_PORT")
         .unwrap_or_else(|_| "4317".into())
         .parse::<u16>()

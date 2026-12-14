@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { pipeline, type Board } from "./session";
 import { type Agent, statusLabel } from "./activity";
-import { button, input, light } from "../remote/remote";
+import { button, input, light } from "../remote/styles";
 
 type Step = { title: string; brief: string; kind: string; needs: number[] };
 type Job = {

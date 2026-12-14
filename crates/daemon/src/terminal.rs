@@ -65,6 +65,9 @@ async fn read(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<(u32, u8, Vec
 
 async fn bridge(socket: &mut WebSocket, name: &str) -> io::Result<()> {
     let address = crate::sessions::address(name).await?;
+    attach(socket, &address).await
+}
+pub(crate) async fn attach(socket: &mut WebSocket, address: &str) -> io::Result<()> {
     let mut child = crate::command("hc")
         .arg("connect")
         .stdin(Stdio::piped())

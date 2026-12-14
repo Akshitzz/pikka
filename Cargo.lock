@@ -2654,6 +2654,7 @@ name = "pikka-daemon"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "chacha20poly1305",
  "dirs 6.0.0",
  "pikka-protocol",
@@ -2662,6 +2663,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "tower-http",
  "windows-sys 0.61.2",

@@ -89,7 +89,52 @@ pub(crate) async fn launch_role(
     task: Option<(&str, &str)>,
     reviewer: bool,
 ) -> Result<(), Failure> {
-    let exe = program(kind).ok_or((StatusCode::BAD_REQUEST, "Unknown session type"))?;
+    start_cli(kind, name, cwd, task, reviewer, None).await
+}
+
+pub(crate) fn router_model(id: &str) -> Option<String> {
+    let (provider, slug) = id.split_once('/')?;
+    if id.len() > 128
+        || provider.is_empty()
+        || slug.is_empty()
+        || slug.contains('/')
+        || !provider
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        || !slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+    {
+        return None;
+    }
+    Some(format!("openrouter/{id}"))
+}
+
+#[test]
+fn validates_router_models() {
+    assert_eq!(
+        router_model("openrouter/auto").as_deref(),
+        Some("openrouter/openrouter/auto")
+    );
+    assert!(router_model("vendor/model-v2.1:free").is_some());
+    for bad in ["--help", "a/b/c", "a/", "/b", "a/b --server", "foo/abc\n"] {
+        assert!(router_model(bad).is_none());
+    }
+}
+
+pub(crate) async fn start_cli(
+    kind: &str,
+    name: &str,
+    cwd: &str,
+    task: Option<(&str, &str)>,
+    reviewer: bool,
+    router: Option<&str>,
+) -> Result<(), Failure> {
+    let exe = if router.is_some() {
+        "opencode"
+    } else {
+        program(kind).ok_or((StatusCode::BAD_REQUEST, "Unknown session type"))?
+    };
     let mut args = vec![
         "run",
         "--json",
@@ -107,8 +152,16 @@ pub(crate) async fn launch_role(
         label = format!("pikka_task={title}");
         args.extend(["--label", &label]);
     }
+    let model_label;
+    if let Some(model) = router {
+        model_label = format!("pikka_model={model}");
+        args.extend(["--label", &model_label]);
+    }
     if !exe.is_empty() {
         args.extend(["--", exe]);
+    }
+    if let Some(model) = router {
+        args.extend(["mini", "--model", model, "--prompt"]);
     }
     let settings;
     if kind == "claude" {

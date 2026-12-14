@@ -148,6 +148,8 @@ fn agent(item: &Value) -> Option<Value> {
         "Claude Code"
     } else if name.starts_with("pikka-codex-") {
         "Codex"
+    } else if name.starts_with("pikka-openrouter-") {
+        "OpenRouter"
     } else {
         return None;
     };
@@ -217,7 +219,7 @@ fn agent(item: &Value) -> Option<Value> {
         }
     }
     Some(json!({
-        "id":id,"name":name,"app":app,"state":state,"live":live,
+        "id":id,"name":name,"app":app,"model":brief(&item["labels"]["pikka_model"]),"state":state,"live":live,
         "kind":kind,"task":task,"message":brief(&native["msg"]),
         "progress":native["progress"].as_u64().filter(|n| *n<=100),
         "turn":item["turn"],"started":item["created_ms"],"changed":changed,

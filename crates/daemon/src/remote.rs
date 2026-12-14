@@ -20,6 +20,39 @@ use std::{
 };
 use tokio::time::timeout;
 use tower_http::services::{ServeDir, ServeFile};
+mod owner;
+
+fn owner_enabled() -> bool {
+    std::env::var("PIKKA_OWNER").as_deref() == Ok("1")
+}
+
+// Local management for headless hosts. No remote route can mint a code.
+pub fn device_cli(args: &[String]) -> io::Result<()> {
+    let mut db = store()?;
+    match args {
+        [op, label]
+            if op == "grant-owner"
+                && owner_enabled()
+                && !label.trim().is_empty()
+                && label.len() <= 80
+                && !label.chars().any(char::is_control) =>
+        {
+            let token = grant(&mut db, label, "owner", "").map_err(io::Error::other)?;
+            println!("Private owner code for {label} (8 hours, full account access):\n{token}");
+        }
+        [op] if op == "list" => println!(
+            "{}",
+            serde_json::to_string_pretty(&list(&db, None).map_err(io::Error::other)?)?
+        ),
+        [op, id] if op == "revoke" => revoke(&mut db, id).map_err(io::Error::other)?,
+        _ => {
+            return Err(io::Error::other(
+                "Use devices list, devices revoke <id>, or with PIKKA_OWNER=1 use devices grant-owner <label>.",
+            ));
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone, Default)]
 pub struct Network {
@@ -56,7 +89,9 @@ fn identity(db: &Connection) -> rusqlite::Result<String> {
 fn list(db: &Connection, port: Option<u16>) -> rusqlite::Result<Value> {
     let devices=db.prepare("SELECT id,label,scope,session,expires FROM grants WHERE expires>? ORDER BY expires DESC")?.query_map([now()],|r|Ok(json!({"id":r.get::<_,String>(0)?,"label":r.get::<_,String>(1)?,"scope":r.get::<_,String>(2)?,"session":r.get::<_,String>(3)?,"expires":r.get::<_,i64>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let log=db.prepare("SELECT at,device,event FROM audit ORDER BY rowid DESC LIMIT 60")?.query_map([],|r|Ok(json!({"at":r.get::<_,i64>(0)?,"device":r.get::<_,String>(1)?,"event":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(json!({"machine":identity(db)?,"port":port,"devices":devices,"log":log}))
+    Ok(
+        json!({"machine":identity(db)?,"port":port,"devices":devices,"log":log,"ownerEnabled":port.is_some()&&owner_enabled()}),
+    )
 }
 fn grant(db: &mut Connection, label: &str, scope: &str, session: &str) -> rusqlite::Result<String> {
     let id = new_key();
@@ -147,6 +182,7 @@ pub async fn admin(
             }
             let scope = req["scope"].as_str().ok_or(bad)?;
             let session = match scope {
+                "owner" if owner_enabled() && req["confirmOwner"] == true => String::new(),
                 "activity" => String::new(),
                 "screen" | "input" => {
                     let name = req["session"].as_str().ok_or(bad)?;
@@ -241,6 +277,9 @@ async fn serve(mut ws: WebSocket, mut changes: tokio::sync::watch::Receiver<&'st
         let _ = log("unknown", "Rejected credential");
         return;
     };
+    if a.scope == "owner" && !owner_enabled() {
+        return;
+    }
     let Some(machine) = store().ok().and_then(|db| identity(&db).ok()) else {
         return;
     };
@@ -254,14 +293,19 @@ async fn serve(mut ws: WebSocket, mut changes: tokio::sync::watch::Receiver<&'st
         if current(&hash).as_ref() != Some(&a) {
             break;
         }
-        let Ok(items) = monitor::terminals().await else {
-            break;
+        let (items, offline) = match monitor::terminals().await {
+            Ok(items) => (items, false),
+            Err(_) if a.scope == "owner" => (Vec::new(), true),
+            Err(_) => break,
         };
         let mut agents = monitor::activity(&items);
-        agents.retain(|x| x["live"] == true && (a.scope == "activity" || binding(x) == a.session));
-        let rows:Vec<_>=agents.iter().map(|x|json!({"id":x["id"],"app":x["app"],"state":x["state"],"task":x["task"],"progress":x["progress"]})).collect();
+        agents.retain(|x| {
+            a.scope == "owner"
+                || (x["live"] == true && (a.scope == "activity" || binding(x) == a.session))
+        });
+        let rows:Vec<_>=agents.iter().map(|x|json!({"id":x["id"],"app":x["app"],"model":x["model"],"live":x["live"],"state":x["state"],"task":x["task"],"progress":x["progress"]})).collect();
         let active = agents.first().and_then(|x| x["id"].as_str());
-        if a.scope != "activity" {
+        if !matches!(a.scope.as_str(), "activity" | "owner") {
             if target.is_none() {
                 target = active.map(str::to_owned)
             }
@@ -274,7 +318,13 @@ async fn serve(mut ws: WebSocket, mut changes: tokio::sync::watch::Receiver<&'st
         } else {
             None
         };
-        let data = json!({"machine":machine,"scope":a.scope,"agents":rows,"screen":text});
+        let mut data = json!({"machine":machine,"scope":a.scope,"agents":rows,"screen":text});
+        if a.scope == "owner" {
+            data["offline"] = json!(offline);
+            data["sessions"] = owner::sessions(&items);
+            data["platform"] = json!(std::env::consts::OS);
+            data["home"] = json!(std::env::home_dir());
+        }
         if current(&hash).as_ref() != Some(&a) {
             break;
         }
@@ -339,6 +389,7 @@ pub async fn start() -> io::Result<Network> {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/web/out"));
     let router = Router::new()
         .route("/v1/stream", get(upgrade))
+        .route("/v1/owner", get(owner::upgrade))
         .route_service("/", ServeFile::new(out.join("remote/index.html")))
         .nest_service("/remote", ServeDir::new(out.join("remote")))
         .nest_service("/_next/static", ServeDir::new(out.join("_next/static")))

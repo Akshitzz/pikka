@@ -6,6 +6,7 @@ mod legacy;
 mod monitor;
 mod pipeline;
 mod remote;
+pub use remote::device_cli;
 mod repositories;
 mod review;
 mod sessions;
