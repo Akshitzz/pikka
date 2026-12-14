@@ -1,3 +1,4 @@
+import type { Agent } from "./activity";
 export const host = "127.0.0.1:4317";
 export type Session = {
   id: string;
@@ -8,7 +9,12 @@ export type Session = {
 };
 export type Worktree = { name: string; path: string; branch: string };
 export type Revision = {
+  repository?: string;
+  sinceLaunch: boolean;
+  launch: string;
   source: string;
+  tip: string;
+  captured: boolean;
   target: string;
   agent: string;
   destination: string;
@@ -29,27 +35,88 @@ export type Review = {
   blocked: string;
   supported: boolean;
 };
-export type Patch = { text: string; truncated: boolean };
-export type Choices = Record<string, "target" | "agent">;
+export type Patch = { text: string; truncated: boolean; editable?: string };
+export type Choices = Record<
+  string,
+  "target" | "agent" | "delete" | { text: string }
+>;
 type ReviewAction =
-  | { action: "review"; name: string }
+  | {
+      action: "review";
+      name: string;
+      sinceLaunch: boolean;
+      includeWorking: boolean;
+    }
   | { action: "patch"; name: string; snapshot: Revision; path: string }
   | { action: "merge"; name: string; snapshot: Revision; choices: Choices };
 export type Snapshot = {
+  repository?: string;
+  repositories?: string[];
+  tasks?: Board | null;
+  summaryToken?: string;
   sessions: Session[];
+  agents?: Agent[];
   created: string | null;
   worktrees?: Worktree[];
 };
 export type Kind = "shell" | "claude" | "codex";
-type Action =
+export type Stage = "backlog" | "active" | "review" | "done" | "archived";
+export type Details = {
+  title: string;
+  brief: string;
+  kind: "claude" | "codex";
+  base: string;
+};
+export type Task = Details & {
+  id: string;
+  rev: number;
+  stage: Stage;
+  name: string | null;
+  removed: boolean;
+};
+export type Board = {
+  current: string;
+  repository: string;
+  branches: string[];
+  items: Task[];
+};
+type Version = Pick<Task, "id" | "rev">;
+export type TaskAction =
+  | { action: "newTask"; details: Details }
+  | (Version &
+      (
+        | { action: "editTask"; details: Details }
+        | { action: "moveTask"; stage: Stage }
+        | { action: "runTask" | "removeCheckout" }
+      ));
+export type Action =
+  | TaskAction
+  | { action: "addRepository"; path: string }
   | { action: "list" }
+  | { action: "watchPrompts"; id: string; name: string; enabled: boolean }
+  | { action: "installHooks" | "removeHooks"; name: string; id: string }
+  | { action: "task"; name: string; task: string }
   | { action: "create"; kind: Kind }
   | { action: "stop"; name: string };
-export function manage(key: string, action: Action): Promise<Snapshot> {
-  return request(key, action);
+export function manage(
+  key: string,
+  action: Action,
+  repository?: string,
+): Promise<Snapshot> {
+  return request(key, action, repository);
 }
-export function review(key: string, name: string): Promise<Review> {
-  return request(key, { action: "review", name });
+export function review(
+  key: string,
+  name: string,
+  repository?: string,
+  sinceLaunch = false,
+  includeWorking = false,
+): Promise<Review> {
+  return request(
+    key,
+    { action: "review", name, sinceLaunch, includeWorking },
+    repository,
+  );
 }
 export function patch(
   key: string,
@@ -57,7 +124,11 @@ export function patch(
   snapshot: Revision,
   path: string,
 ): Promise<Patch> {
-  return request(key, { action: "patch", name, snapshot, path });
+  return request(
+    key,
+    { action: "patch", name, snapshot, path },
+    snapshot.repository,
+  );
 }
 export function merge(
   key: string,
@@ -65,16 +136,24 @@ export function merge(
   snapshot: Revision,
   choices: Choices,
 ): Promise<{ commit: string; destination: string }> {
-  return request(key, { action: "merge", name, snapshot, choices });
+  return request(
+    key,
+    { action: "merge", name, snapshot, choices },
+    snapshot.repository,
+  );
 }
-async function request(key: string, action: Action | ReviewAction) {
+async function request(
+  key: string,
+  action: Action | ReviewAction,
+  repository?: string,
+) {
   const res = await fetch("http://" + host + "/v1/sessions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: "Bearer " + key,
     },
-    body: JSON.stringify(action),
+    body: JSON.stringify({ ...action, repository }),
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(120000),

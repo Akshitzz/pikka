@@ -57,16 +57,16 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn blocks_modify_delete_conflicts_without_starting_a_merge() -> io::Result<()> {
+async fn resolves_modify_delete_conflicts_without_starting_a_merge() -> io::Result<()> {
     let f = Fixture::new().await?;
     fs::remove_file(f.dir.join("other.txt"))?;
     commit(&f.dir).await?;
     fs::write(f.root.join("other.txt"), "edited locally\n")?;
     commit(&f.root).await?;
     let view = f.review().await?;
-    assert_eq!(view["supported"], false);
+    assert_eq!(view["supported"], true);
     assert_eq!(view["files"][0]["conflict"], true);
-    let req = json!({"action":"merge","snapshot":view["snapshot"],"choices":{"other.txt":"agent"}});
+    let req = json!({"action":"merge","snapshot":view["snapshot"]});
     assert!(f.call(req).await.is_err());
     assert_eq!(head(&f.root).await?, view["snapshot"]["target"]);
     assert!(!in_progress(&f.root).await?);
@@ -74,6 +74,40 @@ async fn blocks_modify_delete_conflicts_without_starting_a_merge() -> io::Result
         fs::read_to_string(f.root.join("other.txt"))?,
         "edited locally\n"
     );
+    f.call(json!({"action":"merge","snapshot":view["snapshot"],"choices":{"other.txt":"delete"}}))
+        .await?;
+    assert!(!f.root.join("other.txt").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn snapshots_working_files_and_rejects_stale_previews() -> io::Result<()> {
+    let f = Fixture::new().await?;
+    let original = head(&f.dir).await?;
+    fs::write(f.dir.join("other.txt"), "staged")?;
+    git(&f.dir, &["add", "other.txt"]).await?;
+    fs::write(f.dir.join("file name.txt"), "unstaged")?;
+    fs::write(f.dir.join("new file"), "first")?;
+    let before = status(&f.dir).await?;
+    let view = f
+        .call(json!({"action":"review","includeWorking":true}))
+        .await?;
+    assert_eq!(view["blocked"], "");
+    assert_eq!(view["files"].as_array().unwrap().len(), 3);
+    let req = json!({"action":"merge","snapshot":view["snapshot"]});
+    fs::write(f.dir.join("new file"), "second")?;
+    assert!(f.call(req.clone()).await.is_err());
+    assert!(!f.root.join("new file").exists());
+    fs::write(f.dir.join("new file"), "first")?;
+    f.call(req).await?;
+    assert_eq!(fs::read_to_string(f.root.join("new file"))?, "first");
+    assert_eq!(fs::read_to_string(f.root.join("other.txt"))?, "staged");
+    assert_eq!(
+        fs::read_to_string(f.root.join("file name.txt"))?,
+        "unstaged"
+    );
+    assert_eq!(head(&f.dir).await?, original);
+    assert_eq!(status(&f.dir).await?, before);
     Ok(())
 }
 
@@ -95,6 +129,15 @@ async fn reviews_and_merges_only_clean_pinned_commits() -> io::Result<()> {
         .call(json!({"action":"patch","path":"file name.txt","snapshot":draft["snapshot"]}))
         .await?;
     assert!(patch["text"].as_str().unwrap().contains("+agent"));
+    let new_file = f
+        .call(json!({"action":"patch","path":"draft","snapshot":draft["snapshot"]}))
+        .await?;
+    assert!(
+        new_file["text"]
+            .as_str()
+            .unwrap()
+            .contains("+not yet tracked")
+    );
     assert!(
         f.call(json!({"action":"patch","path":"../.git/config","snapshot":draft["snapshot"]}))
             .await
@@ -127,6 +170,15 @@ async fn reviews_and_merges_only_clean_pinned_commits() -> io::Result<()> {
     assert_eq!(fs::read_to_string(f.root.join("file name.txt"))?, "agent\n");
     assert_eq!(fs::read_to_string(f.root.join("other.txt"))?, "local\n");
     assert_eq!(fs::read_to_string(f.root.join("draft"))?, "new version");
+    let task_view = f
+        .call(json!({"action":"review","sinceLaunch":true}))
+        .await?;
+    assert_eq!(task_view["files"].as_array().unwrap().len(), 2);
+    assert!(
+        f.call(json!({"action":"merge","snapshot":task_view["snapshot"]}))
+            .await
+            .is_err()
+    );
     assert_eq!(
         f.review().await?["blocked"],
         "Already merged into this branch."
@@ -161,14 +213,20 @@ async fn resolves_each_conflict_without_touching_either_checkout_during_preview(
         .await?;
     assert!(patch["text"].as_str().unwrap().contains("-target"));
     assert!(patch["text"].as_str().unwrap().contains("+agent"));
+    assert!(patch["editable"].as_str().unwrap().contains("<<<<<<<"));
     let mut req = json!({"action":"merge","snapshot":snapshot,"choices":{"other.txt":"target"}});
     assert!(f.call(req.clone()).await.is_err());
     assert!(status(&f.root).await?.is_empty());
     assert_eq!(head(&f.root).await?, snapshot["target"]);
-    req["choices"]["file name.txt"] = json!("agent");
+    req["choices"]["file name.txt"] = json!({"text":"<<<<<<< bad"});
+    assert!(f.call(req.clone()).await.is_err());
+    req["choices"]["file name.txt"] = json!({"text":"combined\n"});
     f.call(req).await?;
     assert_eq!(fs::read_to_string(f.root.join("other.txt"))?, "target\n");
-    assert_eq!(fs::read_to_string(f.root.join("file name.txt"))?, "agent\n");
+    assert_eq!(
+        fs::read_to_string(f.root.join("file name.txt"))?,
+        "combined\n"
+    );
     assert_eq!(fs::read_to_string(f.dir.join("other.txt"))?, "agent\n");
     assert_eq!(
         git(&f.root, &["rev-parse", "HEAD^2"]).await?,

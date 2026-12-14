@@ -10,6 +10,7 @@ export function Pane({
   secret,
   name,
   active,
+  focusRequest,
   paired,
   focus,
   expand,
@@ -21,6 +22,7 @@ export function Pane({
   secret: string;
   name: string;
   active: boolean;
+  focusRequest: number;
   paired: boolean;
   focus: () => void;
   expand: () => void;
@@ -41,7 +43,7 @@ export function Pane({
   useEffect(() => {
     focused.current = active;
     if (active) instance.current?.focus();
-  }, [active]);
+  }, [active, focusRequest]);
   useEffect(() => {
     const node = mount.current!;
     let disposed = false;

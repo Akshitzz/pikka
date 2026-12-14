@@ -11,7 +11,7 @@ const repo = "https://github.com/Akshitzz/pikka";
 const questions = [
   [
     "Can I use Pikka today?",
-    "You can run local shells, Claude Code and Codex in split panes, reconnect to live sessions and review changes in Git worktrees. The demos on this page use sample data. History and mobile approvals are still in development.",
+    "You can run local shells, Claude Code and Codex in split panes, monitor agent activity, get alerts for input requests and review changes in Git worktrees. The demos on this page use sample data. Mobile approvals are still in development.",
   ],
   [
     "Which agents will it support?",

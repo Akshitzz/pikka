@@ -4,12 +4,12 @@ use std::{
     path::Path,
     time::Duration,
 };
-use tokio::{process::Command, time::timeout};
+use tokio::time::timeout;
 
 pub(crate) async fn git(dir: &Path, args: &[&str]) -> io::Result<String> {
     let output = timeout(
         Duration::from_secs(90),
-        Command::new("git")
+        crate::command("git")
             .current_dir(dir)
             .args(args)
             .kill_on_drop(true)
@@ -27,6 +27,15 @@ pub(crate) async fn git(dir: &Path, args: &[&str]) -> io::Result<String> {
 }
 
 pub async fn create(repo: &Path, home: &Path, name: &str) -> io::Result<String> {
+    create_from(repo, home, name, "HEAD").await
+}
+
+pub async fn create_from(
+    repo: &Path,
+    home: &Path,
+    name: &str,
+    reference: &str,
+) -> io::Result<String> {
     let root = git(repo, &["rev-parse", "--show-toplevel"]).await?;
     let folder = Path::new(&root)
         .file_name()
@@ -40,7 +49,16 @@ pub async fn create(repo: &Path, home: &Path, name: &str) -> io::Result<String> 
         .to_str()
         .ok_or_else(|| Error::other("Invalid worktree path"))?;
     let branch = format!("codex/{name}");
-    let base = git(repo, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    let base = git(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{reference}^{{commit}}"),
+        ],
+    )
+    .await?;
     git(repo, &["worktree", "add", "-b", &branch, cwd, &base]).await?;
     git(
         repo,

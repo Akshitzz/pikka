@@ -7,7 +7,6 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
-    process::Command,
     time::timeout,
 };
 
@@ -66,7 +65,7 @@ async fn read(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<(u32, u8, Vec
 
 async fn bridge(socket: &mut WebSocket, name: &str) -> io::Result<()> {
     let address = crate::sessions::address(name).await?;
-    let mut child = Command::new("hc")
+    let mut child = crate::command("hc")
         .arg("connect")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

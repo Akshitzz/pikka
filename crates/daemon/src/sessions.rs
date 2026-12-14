@@ -1,23 +1,23 @@
-use crate::{allowed, worktrees};
+use crate::{allowed, monitor, worktrees};
 use axum::{
     Json,
     extract::State,
     http::{HeaderMap, StatusCode},
 };
 use serde_json::{Value, json};
-use std::path::Path;
+
 use std::{
     io::{self, Error},
     time::Duration,
 };
-use tokio::{process::Command, time::timeout};
+use tokio::time::timeout;
 
 const LABEL: &str = "app=pikka";
 
 async fn hc(args: &[&str]) -> io::Result<Value> {
     let output = timeout(
         Duration::from_secs(12),
-        Command::new("hc").args(args).kill_on_drop(true).output(),
+        crate::command("hc").args(args).kill_on_drop(true).output(),
     )
     .await??;
     if !output.status.success() {
@@ -65,7 +65,7 @@ fn program(kind: &str) -> Option<&'static str> {
     }
 }
 
-type Failure = (StatusCode, &'static str);
+pub(crate) type Failure = (StatusCode, &'static str);
 fn failed(error: Error) -> Failure {
     eprintln!("Session error: {error}");
     (
@@ -74,10 +74,52 @@ fn failed(error: Error) -> Failure {
     )
 }
 
+pub(crate) async fn launch(
+    kind: &str,
+    name: &str,
+    cwd: &str,
+    task: Option<(&str, &str)>,
+) -> Result<(), Failure> {
+    let exe = program(kind).ok_or((StatusCode::BAD_REQUEST, "Unknown session type"))?;
+    let mut args = vec![
+        "run",
+        "--json",
+        "--bg",
+        "--no-parent",
+        "--name",
+        name,
+        "--label",
+        LABEL,
+        "--cwd",
+        cwd,
+    ];
+    let label;
+    if let Some((title, _)) = task {
+        label = format!("pikka_task={title}");
+        args.extend(["--label", &label]);
+    }
+    if !exe.is_empty() {
+        args.extend(["--", exe]);
+    }
+    let settings;
+    if kind == "claude" {
+        settings = monitor::claude_settings(name, false);
+        args.extend(["--settings", &settings]);
+    }
+    if let Some((_, prompt)) = task {
+        // A single positional argument to the selected CLI. Never type into
+        // an existing terminal, which could be displaying an approval prompt.
+        args.push(prompt);
+    }
+    hc(&args).await.map_err(failed)?;
+    Ok(())
+}
+
 pub async fn manage(
     State(key): State<String>,
+    axum::Extension(background): axum::Extension<crate::background::Background>,
     headers: HeaderMap,
-    Json(request): Json<Value>,
+    Json(mut request): Json<Value>,
 ) -> Result<Json<Value>, Failure> {
     if !allowed(&headers) {
         return Err((StatusCode::FORBIDDEN, "Origin denied"));
@@ -91,9 +133,76 @@ pub async fn manage(
         return Err((StatusCode::UNAUTHORIZED, "Invalid workspace key."));
     }
     let mut created = None;
-    let repo = Path::new(".");
+    if request["action"] == "addRepository" {
+        let path =
+            crate::repositories::register(request["path"].as_str().unwrap_or_default()).await?;
+        request["repository"] = json!(path);
+    }
+    let repositories = crate::repositories::list().map_err(failed)?;
+    let repo = match request.get("repository") {
+        None => &repositories[0],
+        Some(path) => repositories
+            .iter()
+            .find(|entry| {
+                path.as_str()
+                    .is_some_and(|p| entry.as_path() == std::path::Path::new(p))
+            })
+            .ok_or((StatusCode::BAD_REQUEST, "Repository unavailable."))?,
+    };
     match request["action"].as_str() {
-        Some("list") => {}
+        Some("list" | "addRepository") => {}
+        Some("newTask" | "editTask" | "moveTask" | "runTask" | "removeCheckout") => {
+            created = crate::tasks::apply(repo, request).await?;
+        }
+        Some("watchPrompts") => {
+            let enabled = request["enabled"]
+                .as_bool()
+                .ok_or((StatusCode::BAD_REQUEST, "Invalid watch mode."))?;
+            let items = monitor::terminals().await.map_err(failed)?;
+            let agents = monitor::activity(&items);
+            let a = agents
+                .iter()
+                .find(|a| {
+                    a["live"] == true
+                        && a["app"] == "Claude Code"
+                        && a["name"] == request["name"]
+                        && a["id"] == request["id"]
+                })
+                .ok_or((StatusCode::NOT_FOUND, "Claude session ended."))?;
+            background.set_watch(a, enabled);
+        }
+        Some("installHooks" | "removeHooks") => {
+            let items = monitor::terminals().await.map_err(failed)?;
+            let item = items
+                .iter()
+                .find(|i| i["name"] == request["name"] && i["address"] == request["id"])
+                .ok_or((StatusCode::CONFLICT, "This Claude session is unavailable."))?;
+            let trees = worktrees::list(repo).await.unwrap_or_default();
+            let install = request["action"] == "installHooks";
+            crate::legacy::change(item, &trees, install).map_err(|_| (
+                StatusCode::CONFLICT,
+                "Cannot change this session’s hooks. Check the local settings file and refresh.",
+            ))?;
+            if !install && item["state"] == "live" {
+                let id = item["address"].as_str().unwrap();
+                hc(&["label", "--json", id, "pikka_state=", "pikka_at="])
+                    .await
+                    .map_err(failed)?;
+            }
+        }
+        Some("task") => {
+            let name = request["name"].as_str().unwrap_or_default();
+            let task = request["task"]
+                .as_str()
+                .map(str::trim)
+                .filter(|v| v.chars().count() <= 100 && !v.chars().any(char::is_control))
+                .ok_or((StatusCode::BAD_REQUEST, "Invalid task name"))?;
+            let id = resolve(&list().await.map_err(failed)?, name)
+                .ok_or((StatusCode::NOT_FOUND, "Session is no longer running."))?;
+            hc(&["label", "--json", &id, &format!("pikka_task={task}")])
+                .await
+                .map_err(failed)?;
+        }
         Some("changes" | "review" | "patch" | "merge") => {
             let trees = worktrees::list(repo).await.map_err(failed)?;
             let tree = trees
@@ -106,7 +215,8 @@ pub async fn manage(
             return crate::review::handle(repo, tree, &request).await.map(Json).map_err(|error| {
                 eprintln!("Git review: {error}");
                 let message = match error.kind() {
-                    io::ErrorKind::InvalidInput => "Select a version for each conflicting file.",
+                    io::ErrorKind::InvalidInput => "Resolve each conflict and remove all conflict markers. Edited files must be under 256 KiB.",
+                    io::ErrorKind::Unsupported => "No net file changes or this checkout contains submodules. Commit submodule changes separately.",
                     io::ErrorKind::WouldBlock => "The checkout changed or is no longer ready. Refresh and review again.",
                     io::ErrorKind::NotFound => "This file is no longer in the review. Refresh to continue.",
                     _ => "Git could not complete this operation. Check the daemon console and refresh.",
@@ -119,7 +229,7 @@ pub async fn manage(
             let exe = program(kind).ok_or((StatusCode::BAD_REQUEST, "Unknown session type"))?;
             let name = format!("pikka-{kind}-{:016x}", rand::random::<u64>());
             let cwd = if exe.is_empty() {
-                ".".to_string()
+                repo.to_string_lossy().into_owned()
             } else {
                 let home = std::env::home_dir()
                     .ok_or((StatusCode::CONFLICT, "Cannot locate your home directory."))?;
@@ -128,22 +238,7 @@ pub async fn manage(
                     (StatusCode::CONFLICT,"Cannot create a Git worktree. Start the daemon in a repository with a commit and check the daemon console.")
                 })?
             };
-            let mut args = vec![
-                "run",
-                "--json",
-                "--bg",
-                "--no-parent",
-                "--name",
-                &name,
-                "--label",
-                LABEL,
-                "--cwd",
-                &cwd,
-            ];
-            if !exe.is_empty() {
-                args.extend(["--", exe]);
-            }
-            hc(&args).await.map_err(failed)?;
+            launch(kind, &name, &cwd, None).await?;
             created = Some(name);
         }
         Some("stop") => {
@@ -154,22 +249,26 @@ pub async fn manage(
         }
         _ => return Err((StatusCode::BAD_REQUEST, "Unknown session action")),
     }
-    let items = list().await.map_err(failed)?;
-    let trees = worktrees::list(repo).await.unwrap_or_default();
+    let items = monitor::terminals().await.map_err(failed)?;
+    let mut agents = monitor::activity(&items);
+    background.apply(&mut agents);
+    let (trees, board) = tokio::join!(worktrees::list(repo), crate::tasks::list(repo));
+    let trees = trees.unwrap_or_default();
+    crate::legacy::annotate(&mut agents, &items, &trees);
     let mut sessions = Vec::new();
     for item in &items {
         let Some(name) = item["name"].as_str() else {
             continue;
         };
-        if resolve(&items, name).is_some() {
+        if item["state"] == "live" && resolve(&items, name).is_some() {
             sessions.push(
-                json!({"name":name,"cwd":item["cwd"],"agent":item["agent"],"id":item["address"],
+                json!({"name":name,"cwd":item["cwd"],"agent":item["foreground"]["name"].as_str().unwrap_or_default(),"id":item["address"],
                     "branch":trees.iter().find(|t|t["name"]==name).map(|t|&t["branch"])}),
             );
         }
     }
     Ok(Json(
-        json!({"sessions":sessions,"created":created,"worktrees":trees}),
+        json!({"sessions":sessions,"created":created,"worktrees":trees,"agents":agents,"summaryToken":background.token,"tasks":board.ok(),"repositories":repositories,"repository":repo}),
     ))
 }
 

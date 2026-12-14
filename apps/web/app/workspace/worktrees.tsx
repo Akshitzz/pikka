@@ -8,7 +8,7 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, useImperativeHandle, type Ref } from "react";
 import { FileDiff } from "./file-diff";
 import {
   merge,
@@ -16,6 +16,7 @@ import {
   type Choices,
   type Review,
   type Session,
+  type Task,
   type Worktree,
 } from "./session";
 
@@ -29,11 +30,21 @@ const message = (e: unknown) =>
   e instanceof Error ? e.message : "Review unavailable. Refresh to try again.";
 
 export function Worktrees({
+  switching,
+  repository,
+  tasks,
+  requestChanges,
+  ref,
   trees,
   sessions,
   secret,
   active,
 }: {
+  switching: boolean;
+  repository?: string;
+  tasks: Task[];
+  requestChanges: (task: Task) => Promise<void>;
+  ref?: Ref<{ open: (name: string) => void }>;
   trees: Worktree[];
   sessions: Session[];
   secret: string;
@@ -47,15 +58,33 @@ export function Worktrees({
   const [busy, setBusy] = useState(false);
   const latest = useRef(0);
   const tree = trees.find((t) => t.name === selected);
+  const task = tasks.find((t) => t.name === selected);
+  useImperativeHandle(ref, () => ({
+    open(name: string) {
+      modal.current?.showModal();
+      void inspect(name);
+    },
+  }));
 
-  async function inspect(name: string, notice = "") {
+  async function inspect(
+    name: string,
+    notice = "",
+    sinceLaunch = false,
+    includeWorking = false,
+  ) {
     const id = ++latest.current;
     select(name);
     announce(notice);
     report("");
     setData(null);
     try {
-      const result = await review(secret, name);
+      const result = await review(
+        secret,
+        name,
+        repository,
+        sinceLaunch,
+        includeWorking,
+      );
       if (id === latest.current) setData(result);
     } catch (e) {
       if (id === latest.current) report(message(e));
@@ -86,6 +115,7 @@ export function Worktrees({
   return (
     <>
       <button
+        disabled={switching}
         className={button + " text-zinc-200"}
         onClick={() => {
           modal.current?.showModal();
@@ -113,7 +143,7 @@ export function Worktrees({
           <div className={row + " flex-wrap"}>
             <GitMerge className="text-orange-400" size={19} />
             <h2 className="m-0 mr-auto text-base font-semibold tracking-tight">
-              Review changes
+              {task?.title || "Review changes"}
             </h2>
             {trees.length > 0 && (
               <select
@@ -173,18 +203,61 @@ export function Worktrees({
                 </span>
                 {data && (
                   <span className="font-mono text-zinc-300">
-                    {data.snapshot.dirty
-                      ? "Working files vs " + data.base.slice(0, 8)
-                      : data.snapshot.source.slice(0, 8) +
+                    {data.snapshot.sinceLaunch
+                      ? "Since launch · " + data.snapshot.launch.slice(0, 8)
+                      : (data.snapshot.captured ? "Snapshot · " : "") +
+                        (data.snapshot.tip ?? data.snapshot.source).slice(
+                          0,
+                          8,
+                        ) +
                         " → " +
                         (data.snapshot.destination || "Detached HEAD") +
                         " @ " +
                         data.snapshot.target.slice(0, 8)}
                   </span>
                 )}
+                {data?.snapshot.dirty && !data.snapshot.captured && (
+                  <button
+                    className={primary}
+                    disabled={busy}
+                    onClick={() => inspect(tree.name, "", false, true)}
+                  >
+                    Preview working files
+                  </button>
+                )}
+                {data &&
+                  (!data.snapshot.dirty || data.snapshot.captured) &&
+                  data.snapshot.launch && (
+                    <button
+                      className={button + " bg-white/5 text-zinc-200"}
+                      disabled={busy}
+                      onClick={() =>
+                        inspect(tree.name, "", !data.snapshot.sinceLaunch)
+                      }
+                    >
+                      {data.snapshot.sinceLaunch
+                        ? "Show merge preview"
+                        : "Show changes since launch"}
+                    </button>
+                  )}
               </div>
               {data ? (
                 <ReviewPanel
+                  task={task}
+                  requestChanges={async () => {
+                    if (!task) return;
+                    setBusy(true);
+                    try {
+                      await requestChanges(task);
+                      announce(
+                        "Moved to In progress. Open the terminal to give the agent feedback.",
+                      );
+                    } catch (e) {
+                      announce(message(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
                   key={selected}
                   secret={secret}
                   name={tree.name}
@@ -218,12 +291,16 @@ export function Worktrees({
 }
 
 function ReviewPanel({
+  task,
+  requestChanges,
   secret,
   name,
   data,
   busy,
   apply,
 }: {
+  task?: Task;
+  requestChanges: () => Promise<void>;
   secret: string;
   name: string;
   data: Review;
@@ -234,13 +311,21 @@ function ReviewPanel({
   const [index, select] = useState(0);
   const [choices, choose] = useState<Choices>({});
   const [confirm, setConfirm] = useState(false);
+  const [approved, approve] = useState(false);
   const file = files[index];
+  const selection = file && choices[file.path];
   const conflicts = files.filter((f) => f.conflict);
-  const unresolved = conflicts.filter(
-    (f) => !Object.hasOwn(choices, f.path),
-  ).length;
+  const unresolved = conflicts.filter((f) => {
+    const choice = choices[f.path];
+    return (
+      !Object.hasOwn(choices, f.path) ||
+      (typeof choice === "object" &&
+        (/^(<<<<<<<|=======\r?$|>>>>>>>)/m.test(choice.text) ||
+          new TextEncoder().encode(choice.text).length > 262144))
+    );
+  }).length;
   const ready = !blocked && !unresolved;
-  const locked = confirm || busy;
+  const locked = approved || busy;
   return (
     <>
       <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[17rem_minmax(0,1fr)] md:grid-rows-1">
@@ -287,7 +372,9 @@ function ReviewPanel({
                 {f.conflict ? (
                   <span className="text-amber-200">
                     {Object.hasOwn(choices, f.path)
-                      ? choices[f.path]
+                      ? typeof choices[f.path] === "object"
+                        ? "Edited"
+                        : String(choices[f.path])
                       : "Conflict"}
                   </span>
                 ) : f.untracked ? (
@@ -319,10 +406,9 @@ function ReviewPanel({
                   }
                 >
                   <span className="mr-auto">
-                    Choose one whole file. Red shows the destination, green the
-                    agent.
+                    Choose a version, delete the file or edit the merged text.
                   </span>
-                  {(["target", "agent"] as const).map((side) => (
+                  {(["target", "agent", "delete"] as const).map((side) => (
                     <button
                       key={side}
                       disabled={locked}
@@ -336,25 +422,27 @@ function ReviewPanel({
                       onClick={() => choose({ ...choices, [file.path]: side })}
                     >
                       {choices[file.path] === side && <Check size={14} />}
-                      {side === "target" ? "Keep destination" : "Use agent"}
+                      {side === "target"
+                        ? "Keep destination"
+                        : side === "agent"
+                          ? "Use agent"
+                          : "Delete file"}
                     </button>
                   ))}
                 </div>
               )}
-              {file.untracked ? (
-                <p className="m-auto max-w-md p-5 text-center leading-relaxed text-zinc-400">
-                  Untracked file. Review it in the agent checkout and add it to
-                  Git to display its contents here.
-                </p>
-              ) : (
-                <FileDiff
-                  key={file.path}
-                  secret={secret}
-                  name={name}
-                  snapshot={snapshot}
-                  path={file.path}
-                />
-              )}
+              <FileDiff
+                locked={locked}
+                draft={
+                  typeof selection === "object" ? selection.text : undefined
+                }
+                edit={(text) => choose({ ...choices, [file.path]: { text } })}
+                key={file.path}
+                secret={secret}
+                name={name}
+                snapshot={snapshot}
+                path={file.path}
+              />
             </>
           ) : (
             <p className="m-auto p-4 text-zinc-400">No file differences</p>
@@ -372,35 +460,68 @@ function ReviewPanel({
           {blocked ||
             (unresolved
               ? unresolved +
-                " unresolved. Select each conflict and choose a file version."
+                " unresolved. Choose a version or edit the file and remove all conflict markers."
               : confirm
                 ? "Create a local merge commit on " +
                   snapshot.destination +
                   " from " +
                   snapshot.agent +
                   " at " +
-                  snapshot.source.slice(0, 8) +
-                  "? This updates the destination checkout."
-                : "Ready to merge into " +
-                  snapshot.destination +
-                  ". The agent branch will be kept.")}
+                  (snapshot.tip ?? snapshot.source).slice(0, 8) +
+                  (snapshot.captured
+                    ? "? This includes new files and preserves the agent’s uncommitted work."
+                    : "? This updates the destination checkout.")
+                : !approved
+                  ? "Review changes for " +
+                    snapshot.destination +
+                    " at " +
+                    snapshot.target.slice(0, 8) +
+                    ". Approval applies to this preview only."
+                  : "Review approved. Ready to merge into " +
+                    snapshot.destination +
+                    ". The agent branch will be kept.")}
         </span>
-        {confirm && (
+        {task && !approved && (
           <button
             disabled={busy}
             className={button}
-            onClick={() => setConfirm(false)}
+            title="Move the task back to In progress without sending input"
+            onClick={requestChanges}
           >
-            Cancel
+            Request changes
+          </button>
+        )}
+        {approved && (
+          <button
+            disabled={busy}
+            className={button}
+            onClick={() => {
+              setConfirm(false);
+              approve(false);
+            }}
+          >
+            {confirm ? "Cancel" : "Revoke approval"}
           </button>
         )}
         <button
           className={primary}
           disabled={!ready || busy}
-          onClick={() => (confirm ? apply(choices) : setConfirm(true))}
+          onClick={() =>
+            !approved
+              ? approve(true)
+              : confirm
+                ? apply(choices)
+                : setConfirm(true)
+          }
         >
           <GitMerge size={15} />
-          {busy ? "Merging…" : confirm ? "Confirm merge" : "Merge branch"}
+          {busy
+            ? "Working…"
+            : !approved
+              ? "Approve review"
+              : confirm
+                ? "Confirm merge"
+                : "Merge branch"}
         </button>
       </div>
     </>
