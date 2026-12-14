@@ -13,7 +13,7 @@
     "desktop:build": "bun scripts/native.ts bun run --cwd apps/desktop tauri build --no-bundle",
     "daemon": "bun scripts/native.ts cargo run -p pikka-daemon",
     "typecheck": "tsc --noEmit && tsc -p apps/web --noEmit",
-    "test": "bun test packages && bun scripts/native.ts cargo test -p pikka-protocol -p pikka-daemon"
+    "test": "bun test packages apps/web/app/workspace && bun scripts/native.ts cargo test -p pikka-protocol -p pikka-daemon"
   },
   "devDependencies": {
     "@types/bun": "latest",

@@ -11,7 +11,7 @@ const repo = "https://github.com/Akshitzz/pikka";
 const questions = [
   [
     "Can I use Pikka today?",
-    "You can run the web and desktop apps and connect to the local Rust service. The demos on this page use sample data. Agent sessions, worktrees, history, and mobile approvals are still in development.",
+    "You can run local shells, Claude Code and Codex in split panes, reconnect to live sessions and review changes in Git worktrees. The demos on this page use sample data. History and mobile approvals are still in development.",
   ],
   [
     "Which agents will it support?",
@@ -23,7 +23,7 @@ const questions = [
   ],
   [
     "How will parallel tasks stay separate?",
-    "Each task will have a Git worktree with its own branch and working directory. You’ll be able to compare edits before merging them.",
+    "Each new Claude Code or Codex session starts on its own branch in a separate Git worktree. Review changed files in the workspace, then merge with Git.",
   ],
   [
     "Is Pikka open source?",

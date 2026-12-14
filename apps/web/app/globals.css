@@ -1,4 +1,8 @@
-@import "./workspace.css";
+@layer theme, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@layer components {
 * {
   box-sizing: border-box;
 }
@@ -416,17 +420,6 @@ footer {
 footer .brand {
   margin-right: auto;
 }
-.workspace {
-  padding: 32px;
-  max-width: none;
-  width: 100%;
-  min-height: 100vh;
-}
-.workspace header,
-.workspace section {
-  max-width: 800px;
-  margin-inline: auto;
-}
 @media (max-width: 850px) {
   .window {
     width: 89%;
@@ -566,4 +559,5 @@ footer .brand {
   * {
     transition: none !important;
   }
+}
 }

@@ -1,67 +1,203 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  KeyRound,
+  Laptop,
+  TerminalSquare,
+  LockKeyhole,
+} from "lucide-react";
 import { statusSchema } from "@pikka/protocol";
+import { Desk } from "./desk";
+import { host, manage, type Snapshot } from "./session";
 
-const endpoint = "http://127.0.0.1:4317/v1/status";
+type Status = "Checking" | "Offline" | "Online" | "Incompatible";
 
-export default function Workspace() {
-  const [state, setState] = useState("Connecting");
+function useDaemon() {
+  const [status, setStatus] = useState<Status>("Checking");
   useEffect(() => {
     const controller = new AbortController();
     async function refresh() {
       try {
-        const response = await fetch(endpoint, {
+        const res = await fetch("http://" + host + "/v1/status", {
           cache: "no-store",
           signal: AbortSignal.any([
             controller.signal,
             AbortSignal.timeout(2500),
           ]),
         });
-        if (!response.ok) throw new Error();
-        const result = statusSchema.safeParse(await response.json());
+        const valid =
+          res.ok && statusSchema.safeParse(await res.json()).success;
         if (!controller.signal.aborted)
-          setState(result.success ? "Connected" : "Incompatible");
+          setStatus(valid ? "Online" : "Incompatible");
       } catch {
-        if (!controller.signal.aborted) setState("Offline");
+        if (!controller.signal.aborted) setStatus("Offline");
       }
     }
     void refresh();
-    const timer = setInterval(refresh, 5000);
+    const timer = setInterval(refresh, 4000);
     return () => {
-      clearInterval(timer);
       controller.abort();
+      clearInterval(timer);
     };
   }, []);
+  return status;
+}
+
+export default function Workspace() {
+  const status = useDaemon();
+
+  const [connected, setConnected] = useState<{
+    key: string;
+    start: Snapshot;
+  } | null>(null);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function connect(key: string) {
+    setBusy(true);
+    setNotice("");
+    try {
+      const start = await manage(key, { action: "list" });
+      setConnected({ key, start });
+    } catch (e) {
+      setNotice(
+        e instanceof TypeError
+          ? "Cannot reach the session API. Restart bun run daemon to load the update."
+          : e instanceof Error
+            ? e.message
+            : "Connection failed",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
-    <main className="workspace">
-      <header>
-        <b>P</b> Pikka
+    <main className="flex h-dvh flex-col bg-[#101012] text-stone-100 text-sm">
+      <header className="flex h-16 shrink-0 items-center justify-between border-0 border-b border-solid border-white/10 px-5 md:px-8">
+        <div className="flex items-center gap-3">
+          <a
+            href="/"
+            aria-label="Back to Pikka"
+            className="rounded-md bg-orange-500 p-2 text-black hover:bg-orange-400"
+          >
+            <ArrowLeft size={16} />
+          </a>
+          <strong className="text-xl font-semibold tracking-tight">
+            Pikka
+          </strong>
+          <span className="hidden text-zinc-500 sm:inline">/</span>
+          <span className="hidden items-center gap-2 text-zinc-300 sm:flex">
+            <Laptop size={16} />
+            Local machine
+          </span>
+        </div>
+        <span
+          role="status"
+          className="flex items-center gap-2 text-xs text-zinc-300"
+        >
+          <i
+            className={
+              status === "Online"
+                ? "size-2 rounded-full bg-emerald-400"
+                : "size-2 rounded-full bg-amber-400"
+            }
+          />
+          Daemon · {status}
+        </span>
       </header>
-      <section>
-        <small>WORKSPACE / 01</small>
-        <h1>Local machine</h1>
-        <div className="panel">
-          <div className="row">
-            <strong>Rust daemon</strong>
-            <span role="status" data-state={state}>
-              {state}
+      {connected ? (
+        <Desk
+          secret={connected.key}
+          start={connected.start}
+          lock={(message) => {
+            setConnected(null);
+            setNotice(message);
+          }}
+        />
+      ) : (
+        <section className="m-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-solid border-white/10 bg-[#141416] sm:m-6">
+          <div className="flex h-12 shrink-0 items-center justify-between border-0 border-b border-solid border-white/10 bg-zinc-900 px-4">
+            <span className="flex h-full items-center gap-2 border-0 border-b-2 border-solid border-orange-500 font-mono text-xs">
+              <TerminalSquare size={16} />
+              Sessions
             </span>
           </div>
-          <code>{endpoint}</code>
-          {state === "Offline" && (
-            <p>
-              Start the service with <code>bun run daemon</code> from the
-              project root.
-            </p>
-          )}
-          {state === "Incompatible" && (
-            <p>
-              The service returned an unexpected protocol version or response.
-            </p>
-          )}
-        </div>
-      </section>
+          <div className="relative min-h-0 flex-1">
+            <div className="absolute inset-0 grid overflow-auto bg-[#141416] px-6 py-8">
+              <div className="m-auto w-full max-w-sm">
+                <LockKeyhole className="text-orange-400" size={28} />
+                <h1 className="mb-2 mt-5 text-3xl font-semibold tracking-tight">
+                  Local workspace
+                </h1>
+                <p className="mb-5 mt-0 leading-relaxed text-zinc-400">
+                  Run <code className="text-orange-300">bun run daemon</code> in
+                  your Pikka directory. Paste the private key it prints to
+                  manage your terminal sessions.
+                </p>
+                <form
+                  method="post"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const input = e.currentTarget.elements.namedItem(
+                      "key",
+                    ) as HTMLInputElement;
+                    const key = input.value.trim();
+                    input.value = "";
+                    if (key) void connect(key);
+                  }}
+                >
+                  <label
+                    htmlFor="key"
+                    className="mb-2 block text-xs text-zinc-300"
+                  >
+                    Workspace key
+                  </label>
+                  <div className="flex items-center gap-3 rounded-lg border border-solid border-white/15 bg-zinc-900 px-3 focus-within:border-orange-400">
+                    <KeyRound size={15} className="text-zinc-400" />
+                    <input
+                      name="key"
+                      id="key"
+                      type="password"
+                      required
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="Paste key"
+                      disabled={busy}
+                      className="h-11 min-w-0 flex-1 border-0 bg-transparent text-base text-white outline-none"
+                    />
+                  </div>
+                  <button
+                    disabled={busy || status !== "Online"}
+                    className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-orange-500 font-semibold text-black hover:bg-orange-400 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {busy
+                      ? "Connecting…"
+                      : status === "Offline"
+                        ? "Waiting for daemon…"
+                        : "Unlock workspace"}
+                    <ArrowRight size={16} />
+                  </button>
+                </form>
+                <p
+                  role="status"
+                  className="mt-4 text-xs leading-relaxed text-zinc-400"
+                >
+                  {notice ||
+                    (status === "Incompatible"
+                      ? "Incompatible daemon. Restart with the current version."
+                      : "This key grants shell access. Keep it private.")}
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="flex justify-between px-4 py-3 font-mono text-xs text-zinc-400">
+            <span>herdr-core</span>
+            <span>{host}</span>
+          </div>
+        </section>
+      )}
     </main>
   );
 }
