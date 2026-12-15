@@ -1,0 +1,1 @@
+{"name":"pikka-site","version":"0.1.0","private":true,"scripts":{"dev":"next dev","build":"next build"},"dependencies":{"next":"16.5.1","react":"19.2.7","react-dom":"19.2.7"},"devDependencies":{"@tailwindcss/turbopack":"4.3.5","tailwindcss":"4.3.5"}}

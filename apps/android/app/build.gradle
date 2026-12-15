@@ -1,0 +1,31 @@
+plugins { id 'com.android.application' version '9.0.1' }
+android {
+    namespace 'dev.pikka.mobile'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'dev.pikka.mobile'
+        minSdk 26
+        targetSdk 35
+        versionCode 5
+        versionName '0.5'
+    }
+}
+
+def webExport = file('../../web/out')
+def clientAssets = layout.buildDirectory.dir('generated/meshAssets')
+android.sourceSets.main.assets.srcDir(clientAssets.get().asFile)
+def bundleMesh = tasks.register('bundleMesh', Sync) {
+    from(webExport) {
+        include 'mesh/index.html', '_next/static/**'
+    }
+    eachFile { entry -> entry.path = entry.path.replaceFirst('^_next/', 'next/') }
+    into(clientAssets)
+}
+tasks.named('preBuild') {
+    dependsOn(bundleMesh)
+    doFirst {
+        if (!new File(webExport, 'mesh/index.html').isFile()) {
+            throw new GradleException('Build the web client with bun run build first.')
+        }
+    }
+}

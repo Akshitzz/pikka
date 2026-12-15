@@ -188,3 +188,7 @@ On this Windows machine, the native wrapper also supports the Microsoft SDK NuGe
 `POST /v1/sessions` requires an allowed origin and bearer workspace key. Use action `list`, `create` with kind `shell`, `claude` or `codex`, or `stop` with the session name. The daemon limits targets to live local Pikka sessions.
 
 `ws://127.0.0.1:4317/v1/terminal/{name}` checks the origin and requires the workspace key as the first text message. After the daemon replies with `ready`, binary messages carry terminal bytes and text messages from the client carry `[columns,rows]`. Keep the service on loopback.
+
+## Phone and desktop relay
+
+See the [private relay guide](apps/mesh/README.md) for the Android client, browser login, text agents and manual file sharing.

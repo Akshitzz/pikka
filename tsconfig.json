@@ -23,6 +23,7 @@
     "resolveJsonModule": true
   },
   "include": [
+    "apps/mesh/**/*.ts",
     "scripts/**/*.ts",
     "packages/**/*.ts"
   ]
