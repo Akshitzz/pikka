@@ -143,6 +143,11 @@ export function Remote({
   const detail =
     focus && frames[focus.host]?.agents.find((a) => a.id === focus.id);
   const current = peers.find((p) => p.id === filter);
+  const askHosts = hosts.filter(
+    (h) =>
+      (h.frame.scope === "agent" || h.frame.scope === "project") &&
+      (!filter || filter === h.peer.id),
+  );
   const owners = hosts.filter(
     (h) => h.frame.scope === "owner" && !h.frame.offline,
   );
@@ -445,15 +450,32 @@ export function Remote({
               </button>
             ))}
         </div>
-        <Composer
-          selection={selection}
-          hosts={owners}
-          targets={targets}
-          filter={filter}
-          composer={composer}
-          connect={() => show("add")}
-          manage={(id) => show(id)}
-        />
+        {askHosts.length > 0 && (
+          <div className="flex flex-wrap justify-center gap-2 p-4">
+            {askHosts.map((h) => (
+              <button
+                key={h.peer.id}
+                className={button}
+                onClick={() => show(h.peer.id)}
+              >
+                {h.frame.scope === "project"
+                  ? "Chat · " + h.frame.project
+                  : "Ask Codex · " + h.frame.platform}
+              </button>
+            ))}
+          </div>
+        )}
+        {(!askHosts.length || owners.length > 0) && (
+          <Composer
+            selection={selection}
+            hosts={owners}
+            targets={targets}
+            filter={filter}
+            composer={composer}
+            connect={() => show("add")}
+            manage={(id) => show(id)}
+          />
+        )}
       </main>
       <dialog
         ref={dialog}
@@ -477,7 +499,7 @@ export function Remote({
             <X size={16} />
           </button>
         </div>
-        {detail && (
+        {detail && focus && frames[focus.host]?.scope !== "project" && (
           <div className="mb-4 rounded-lg bg-white/5 p-3">
             <div className="mb-2 text-xs text-orange-200">
               {detail.app} · {detail.id} · {detail.state}
@@ -485,7 +507,7 @@ export function Remote({
             <strong className="break-words">
               {detail.task || "Untitled session"}
             </strong>
-            {detail.live === false && (
+            {detail.live === false && detail.reply === undefined && (
               <div className="mt-2 text-xs text-stone-400">
                 This process has ended. The terminal is closed.
               </div>
@@ -537,9 +559,8 @@ export function Remote({
             }}
           >
             <p className={"m-0 leading-relaxed " + muted}>
-              Create an owner code under Agent mesh → Share on the host to
-              launch agents. Only enter codes on trusted machines. Never use the
-              workspace key.
+              Use the device code issued by the host. Only enter codes on
+              trusted machines. Never use the workspace key.
             </p>
             {peersFound.map((p) => (
               <button

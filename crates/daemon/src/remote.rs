@@ -20,7 +20,9 @@ use std::{
 };
 use tokio::time::timeout;
 use tower_http::services::{ServeDir, ServeFile};
+mod agent;
 mod owner;
+mod project;
 
 fn owner_enabled() -> bool {
     std::env::var("PIKKA_OWNER").as_deref() == Ok("1")
@@ -30,6 +32,29 @@ fn owner_enabled() -> bool {
 pub fn device_cli(args: &[String]) -> io::Result<()> {
     let mut db = store()?;
     match args {
+        [op, label]
+            if op == "grant-project"
+                && !label.is_empty()
+                && label.len() <= 80
+                && !label.chars().any(char::is_control) =>
+        {
+            let path = project::folder().ok_or_else(|| {
+                io::Error::other("Set PIKKA_PROJECT to a folder name under ~/PikkaProjects.")
+            })?;
+            let token = grant(&mut db, label, "project", &path.to_string_lossy())
+                .map_err(io::Error::other)?;
+            println!("Private project code for {label} (8 hours):\n{token}");
+        }
+        [op, label]
+            if op == "grant-agent"
+                && agent::enabled()
+                && !label.trim().is_empty()
+                && label.len() <= 80
+                && !label.chars().any(char::is_control) =>
+        {
+            let token = grant(&mut db, label, "agent", "").map_err(io::Error::other)?;
+            println!("Private agent-only code for {label} (8 hours):\n{token}");
+        }
         [op, label]
             if op == "grant-owner"
                 && owner_enabled()
@@ -47,7 +72,7 @@ pub fn device_cli(args: &[String]) -> io::Result<()> {
         [op, id] if op == "revoke" => revoke(&mut db, id).map_err(io::Error::other)?,
         _ => {
             return Err(io::Error::other(
-                "Use devices list, devices revoke <id>, or with PIKKA_OWNER=1 use devices grant-owner <label>.",
+                "Use PIKKA_AGENT=1 with devices grant-agent <label>, devices list, devices revoke <id>, or with PIKKA_OWNER=1 use devices grant-owner <label>.",
             ));
         }
     }
@@ -284,6 +309,16 @@ async fn serve(mut ws: WebSocket, mut changes: tokio::sync::watch::Receiver<&'st
         return;
     };
     if !log(&a.id, "Connected") {
+        return;
+    }
+    if a.scope == "project" {
+        project::serve(&mut ws, &hash, &a, machine).await;
+        log(&a.id, "Disconnected");
+        return;
+    }
+    if a.scope == "agent" {
+        agent::serve(&mut ws, &hash, &a, machine).await;
+        log(&a.id, "Disconnected");
         return;
     }
     let mut watch = false;

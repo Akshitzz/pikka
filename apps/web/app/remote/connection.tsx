@@ -1,3 +1,4 @@
+import { ProjectChat } from "./project";
 import { Owner, type TargetsSetter } from "./owner";
 import type { Session } from "../workspace/session";
 import { useEffect, useRef, useState } from "react";
@@ -6,6 +7,8 @@ import { button, input, light } from "./styles";
 export type Frame = {
   machine: string;
   scope: string;
+  project?: string;
+  providers?: string[];
   home?: string;
   platform?: string;
   offline?: boolean;
@@ -17,6 +20,10 @@ export type Frame = {
     live?: boolean;
     id: string;
     task: string;
+    steps?: string[];
+    changed?: string[];
+    checked?: string[];
+    reply?: string;
     state: string;
     progress: number | null;
   }[];
@@ -77,7 +84,8 @@ export function Machine({
       try {
         const msg = JSON.parse(event.data);
         if (msg.notice) {
-          show(msg.notice);
+          show(msg.notice === "Project started" ? "" : msg.notice);
+          if (msg.notice === "Agent started") edit("");
           return;
         }
         if (!Array.isArray(msg.agents) || typeof msg.machine !== "string")
@@ -136,108 +144,212 @@ export function Machine({
           compose={compose}
         />
       )}
-      {data && data.scope !== "owner" && (
-        <>
-          <p className="break-all font-mono text-xs text-zinc-400">
-            {data.machine} ·{" "}
-            {data.scope === "activity"
-              ? "Activity only"
-              : data.scope === "input"
-                ? "Interactive"
-                : "Read only"}
-          </p>
-          {data.agents.length === 0 && (
-            <p className="mt-6 text-zinc-400">No live agents</p>
-          )}
-          {data.agents.map((a) => (
-            <div
-              key={a.id}
-              className="my-3 flex flex-wrap items-center gap-3 rounded-lg bg-zinc-950 p-3"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="text-xs text-zinc-400">
-                  {a.app} · {a.id}
-                </div>
-                <div className="mt-1 break-words font-semibold">
-                  {a.task || "Untitled session"}
-                </div>
-              </div>
-              <span
-                className={
-                  a.state === "blocked" ? "text-amber-300" : "text-emerald-300"
-                }
-              >
-                {a.state === "blocked" ? "Needs input" : a.state}{" "}
-                {a.progress != null ? a.progress + "%" : ""}
-              </span>
-            </div>
-          ))}
-          {data.scope !== "activity" && (
-            <button
-              className={light}
-              onClick={() => {
-                ws.current?.send(
-                  JSON.stringify({ action: "watch", enabled: !watch }),
-                );
-                toggle(!watch);
-                ask(false);
-                edit("");
-              }}
-            >
-              {watch ? "Hide terminal" : "Watch terminal"}
-            </button>
-          )}
-          {watch && (
-            <pre className="max-h-[45dvh] overflow-auto whitespace-pre rounded-lg bg-black p-3 font-mono text-xs text-zinc-200">
-              {data.screen ?? "Waiting for terminal…"}
-            </pre>
-          )}
-          {watch && data.screen != null && data.scope === "input" && (
+      {data?.scope === "project" && (
+        <ProjectChat
+          frame={data}
+          visible={visible}
+          focus={focus}
+          pending={notice === "Starting…"}
+          send={(req) => {
+            if (ws.current?.readyState === WebSocket.OPEN) {
+              if ("prompt" in req) show("Starting…");
+              ws.current.send(JSON.stringify(req));
+            }
+          }}
+        />
+      )}
+      {data?.scope === "agent" && (
+        <div className="mt-4 grid min-w-0 gap-3">
+          <div className="text-xs text-orange-200">
+            Codex · {data.platform} · Agent access
+          </div>
+          {!focus && (
             <form
-              className="flex flex-wrap gap-2"
+              className="grid min-w-0 gap-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!confirm) {
-                  ask(true);
+                if (!text.trim() || ws.current?.readyState !== WebSocket.OPEN)
                   return;
-                }
-                ws.current?.send(
-                  JSON.stringify({ action: "send", text, confirm: true }),
+                if (new TextEncoder().encode(text).length > 4000)
+                  return show("Shorten your prompt to 4,000 bytes.");
+                if (
+                  !window.confirm(
+                    "Start a new Codex agent on " +
+                      peer.address +
+                      "? This counts toward your usage.",
+                  )
+                )
+                  return;
+                show("Starting…");
+                ws.current.send(
+                  JSON.stringify({
+                    action: "ask",
+                    prompt: text,
+                    confirm: true,
+                  }),
                 );
-                show("Submitting…");
-                ask(false);
-                edit("");
               }}
             >
-              <input
+              <textarea
+                className={input}
+                aria-label="Codex prompt"
+                rows={4}
                 required
-                aria-label="Agent message"
+                maxLength={4000}
                 value={text}
+                disabled={notice === "Starting…"}
+                placeholder="Ask Codex a question or describe the code you need…"
                 onChange={(e) => edit(e.target.value)}
-                readOnly={confirm}
-                className={input + " flex-1"}
-                placeholder="Message an idle agent"
-                maxLength={1500}
               />
-              {confirm && (
-                <button
-                  type="button"
-                  className={light}
-                  onClick={() => ask(false)}
-                >
-                  Cancel
-                </button>
-              )}
               <button
                 className={button}
-                disabled={!text.trim() || notice === "Submitting…"}
+                disabled={
+                  !text.trim() ||
+                  notice === "Starting…" ||
+                  data.agents.filter((a) => a.live).length >= 2
+                }
               >
-                {confirm ? "Confirm send" : "Review message"}
+                Start Codex
               </button>
+              <div className="text-xs leading-relaxed text-stone-400">
+                Each prompt starts a separate text task. No project files or
+                terminal access. Up to two agents at once and eight launches per
+                code. Do not send secrets.
+              </div>
             </form>
           )}
-        </>
+          {data.agents
+            .filter((a) => !focus || a.id === focus.id)
+            .map((a) => (
+              <div key={a.id} className="min-w-0 rounded-xl bg-black/25 p-4">
+                {!focus && (
+                  <div className="mb-3 whitespace-pre-wrap break-words font-semibold">
+                    {a.task}
+                  </div>
+                )}
+                <div className="mb-2 text-xs text-orange-200">
+                  {a.state === "working"
+                    ? "Working…"
+                    : a.state === "done"
+                      ? "Codex replied"
+                      : "Task failed"}
+                </div>
+                {a.reply && (
+                  <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed text-stone-200">
+                    {a.reply}
+                  </div>
+                )}
+              </div>
+            ))}
+        </div>
       )}
+      {data &&
+        data.scope !== "owner" &&
+        data.scope !== "project" &&
+        data.scope !== "agent" && (
+          <>
+            <p className="break-all font-mono text-xs text-zinc-400">
+              {data.machine} ·{" "}
+              {data.scope === "activity"
+                ? "Activity only"
+                : data.scope === "input"
+                  ? "Interactive"
+                  : "Read only"}
+            </p>
+            {data.agents.length === 0 && (
+              <p className="mt-6 text-zinc-400">No live agents</p>
+            )}
+            {data.agents.map((a) => (
+              <div
+                key={a.id}
+                className="my-3 flex flex-wrap items-center gap-3 rounded-lg bg-zinc-950 p-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs text-zinc-400">
+                    {a.app} · {a.id}
+                  </div>
+                  <div className="mt-1 break-words font-semibold">
+                    {a.task || "Untitled session"}
+                  </div>
+                </div>
+                <span
+                  className={
+                    a.state === "blocked"
+                      ? "text-amber-300"
+                      : "text-emerald-300"
+                  }
+                >
+                  {a.state === "blocked" ? "Needs input" : a.state}{" "}
+                  {a.progress != null ? a.progress + "%" : ""}
+                </span>
+              </div>
+            ))}
+            {data.scope !== "activity" && (
+              <button
+                className={light}
+                onClick={() => {
+                  ws.current?.send(
+                    JSON.stringify({ action: "watch", enabled: !watch }),
+                  );
+                  toggle(!watch);
+                  ask(false);
+                  edit("");
+                }}
+              >
+                {watch ? "Hide terminal" : "Watch terminal"}
+              </button>
+            )}
+            {watch && (
+              <pre className="max-h-[45dvh] overflow-auto whitespace-pre rounded-lg bg-black p-3 font-mono text-xs text-zinc-200">
+                {data.screen ?? "Waiting for terminal…"}
+              </pre>
+            )}
+            {watch && data.screen != null && data.scope === "input" && (
+              <form
+                className="flex flex-wrap gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!confirm) {
+                    ask(true);
+                    return;
+                  }
+                  ws.current?.send(
+                    JSON.stringify({ action: "send", text, confirm: true }),
+                  );
+                  show("Submitting…");
+                  ask(false);
+                  edit("");
+                }}
+              >
+                <input
+                  required
+                  aria-label="Agent message"
+                  value={text}
+                  onChange={(e) => edit(e.target.value)}
+                  readOnly={confirm}
+                  className={input + " flex-1"}
+                  placeholder="Message an idle agent"
+                  maxLength={1500}
+                />
+                {confirm && (
+                  <button
+                    type="button"
+                    className={light}
+                    onClick={() => ask(false)}
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  className={button}
+                  disabled={!text.trim() || notice === "Submitting…"}
+                >
+                  {confirm ? "Confirm send" : "Review message"}
+                </button>
+              </form>
+            )}
+          </>
+        )}
     </section>
   );
 }

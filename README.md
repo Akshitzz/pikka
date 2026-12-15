@@ -85,6 +85,22 @@ Use **Machines** in the composer to set destinations, absolute folders and count
 
 For OpenRouter, install [OpenCode](https://opencode.ai/docs/cli/commands/) on each target under the same OS account used by Pikka. Check that `opencode mini --help` lists `--model` and `--prompt`. In OpenCode run `/connect`, choose OpenRouter and authenticate locally, then check `/models` for available IDs. See [provider setup](https://opencode.ai/docs/providers/). Select **OpenRouter** in Pikka and enter the OpenRouter ID without OpenCode's provider prefix. For example, `openrouter/auto` becomes `openrouter/openrouter/auto` in OpenCode. Pikka launches OpenCode Mini with the selected model. Open the terminal to check provider authentication, usage errors and approval prompts. Provider costs apply independently to each agent.
 
+### Phone prompts without owner access
+
+Start the daemon with `PIKKA_AGENT=1`, a private sharing port and a signed-in Codex CLI on PATH. In a second local terminal with the same environment and data directory, run `pikka-daemon devices grant-agent phone`. The new code works in **Connect a machine** for eight hours, with up to eight launches and two concurrent jobs per code. Select **Ask Codex**, enter a prompt and tap **Start Codex**. The host sends the prompt to its configured Codex account. Usage limits and charges apply.
+
+Each task runs independently with Codex CLI 0.177.4 in an empty temporary folder using a read-only sandbox. This grant offers no terminal, file browser, repository selection or approval controls. Prompts and replies are retained in daemon memory for the device session. Restarting the daemon clears the results. Revoke the device with `pikka-daemon devices revoke <id>`. Existing screen codes stay read-only.
+
+### Project chat with local review
+
+The project permission is separate from agent, screen and owner permissions. The host selects one existing directory directly under `~/PikkaProjects` with the `PIKKA_PROJECT` folder name. Project codes bind to that path. The host must have an interactive terminal for saves. Phone messages cannot approve changes, select paths outside the project, run shell commands or delete files.
+
+Each turn sends the selected provider a snapshot of supported text source files and up to six recent turns. Use a dedicated project with no secrets. Supported projects fit within 60 files and 128 KiB. File names use ASCII letters, digits, dots, underscores and dashes. Hidden entries, links and generated folders such as node_modules are skipped. Edits can include up to 16 files per turn. Project chats are kept in memory and capped at 24 turns per grant. Each turn may make two provider requests if validation fails.
+
+Codex generates proposed changes as text. Pikka validates relative paths, runs Node syntax checks on JS files and parses JSON. It shows the previous and proposed file contents in the Windows console. Review the displayed content before typing the local confirmation. Press Enter to decline. Cancelling or losing the console does not approve edits. Multi-file saves are staged but are not one atomic transaction. Review the project if there is an I/O failure.
+
+Project provider settings are host-local. Claude requires a signed-in Claude CLI and `PIKKA_CLAUDE=1`. OpenRouter requires Node with fetch, `OPENROUTER_API_KEY` and a provider/model string in `PIKKA_ROUTER_MODEL`. These optional integrations generate proposed file content only.
+
 ### Working with sessions
 
 - Start a shell or either CLI with the toolbar. **Run both** creates a new Claude Code and Codex pair in a split view. Both CLIs must be installed and available to herdr-core. Complete their own setup prompts as needed.
